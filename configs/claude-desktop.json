@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "test-suite": {
+      "command": "node",
+      "args": ["/Users/mahmudaj/Desktop/Projects/Personal/MCP-Servers/dist/server.js"],
+      "env": {
+        "MCP_LOG_LEVEL": "info",
+        "MCP_WORKSPACE": "/tmp/mcp-test-suite"
+      }
+    }
+  }
+}

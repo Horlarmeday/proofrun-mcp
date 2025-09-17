@@ -1,0 +1,104 @@
+version: '3.8'
+
+services:
+  mcp-code-evaluator:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: mcp-code-evaluator
+    environment:
+      - NODE_ENV=production
+      - MCP_LOG_LEVEL=info
+      - MCP_WORKSPACE=/tmp/mcp-workspace
+      - MCP_TIMEOUT=30000
+      - MCP_ENABLE_DOCKER=false
+    volumes:
+      # Mount workspace directory
+      - mcp-workspace:/tmp/mcp-workspace
+      # Mount logs directory
+      - mcp-logs:/var/log/mcp
+      # Optional: Mount config files
+      - ../configs:/app/configs:ro
+    # Resource limits for security
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    # Security options
+    security_opt:
+      - no-new-privileges:true
+    read_only: false
+    tmpfs:
+      - /tmp:noexec,nosuid,size=100m
+    # Restart policy
+    restart: unless-stopped
+    # Logging configuration
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Optional: Redis for caching (for future use)
+  redis:
+    image: redis:7-alpine
+    container_name: mcp-redis
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+    restart: unless-stopped
+    profiles:
+      - cache
+
+  # Optional: PostgreSQL for persistent storage (for future use)
+  postgres:
+    image: postgres:15-alpine
+    container_name: mcp-postgres
+    environment:
+      POSTGRES_DB: mcp_evaluator
+      POSTGRES_USER: mcp_user
+      POSTGRES_PASSWORD: mcp_password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.2'
+          memory: 128M
+    restart: unless-stopped
+    profiles:
+      - database
+
+volumes:
+  mcp-workspace:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ./workspace
+  mcp-logs:
+    driver: local
+  redis-data:
+    driver: local
+  postgres-data:
+    driver: local
+
+networks:
+  default:
+    name: mcp-network
+    driver: bridge

@@ -187,6 +187,36 @@ describe('PRDParser', () => {
       expect(ids('- Must log in', '- Must log in')).toEqual([first, `${first}-2`]);
     });
 
+    it('reads a wrapped user story as one requirement', () => {
+      const { requirements } = parser.parsePRD([
+        '# PRD', '## User Stories', '### Billing',
+        '1. As a user, I want a **monthly', '   invoice**, so that I can', '   claim expenses.',
+        '2. As a user, I want receipts.', '', '- Nested bullets count too'
+      ].join('\n'));
+      expect(requirements.map(r => r.description)).toEqual([
+        'As a user, I want a **monthly invoice**, so that I can claim expenses.',
+        'As a user, I want receipts.',
+        'Nested bullets count too'
+      ]);
+    });
+
+    it('reads only requirement sections when there are any, and lists the rest', () => {
+      const { requirements, ignoredSections } = parser.parsePRD([
+        '# Requirements for Shop', '## Problem', 'Orders must not get lost.', '## User Stories', '- I want a cart',
+        '## Architecture', '- Postgres', '## Out of Scope', '### Payment features', '- Refunds'
+      ].join('\n'));
+      expect(requirements.map(r => r.description)).toEqual(['I want a cart']);
+      expect(ignoredSections).toEqual(['Problem', 'Architecture', 'Payment features']);
+    });
+
+    it('does not read bold text, tables, quotes or code as requirements', () => {
+      const { requirements } = parser.parsePRD([
+        '# Shop', '## Backend', '**Note** nothing here', '', '| must | table |', '', '> Quotes must not count', '',
+        '```', '- must not count', '```', 'Intro text. Orders must be saved', 'forever. That is all.'
+      ].join('\n'));
+      expect(requirements.map(r => r.description)).toEqual(['Orders must be saved forever.']);
+    });
+
     it('matches whole words when classifying', () => {
       const { requirements } = parser.parsePRD(
         '# P\n## Backend Requirements\n- Widgets must perform well on the platform\n- Users should see updates together'

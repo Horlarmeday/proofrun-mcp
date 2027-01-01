@@ -2,7 +2,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs-extra';
 import os from 'os';
 import path from 'path';
-import { ProjectRunner } from '../core/project-runner';
+import { ProjectRunner, RunOptions, StepResult } from '../core/project-runner';
 import { Sandbox } from '../core/sandbox';
 import { Logger } from '../utils/logger';
 import { itWith } from './support/docker';
@@ -25,9 +25,9 @@ describe('ProjectRunner', () => {
   const runner = new ProjectRunner(new Sandbox(3), new Logger('error'));
   let root: string;
 
-  const run = async (files: Record<string, string>) => {
+  const run = async (files: Record<string, string>, options?: RunOptions) => {
     for (const [name, content] of Object.entries(files)) await fs.outputFile(path.join(root, name), content);
-    return runner.wait(await runner.start(root), 90000);
+    return runner.wait(await runner.start(root, options), 90000);
   };
   const volumes = (runId: string) =>
     spawnSync('docker', ['volume', 'ls', '-q', '--filter', `name=${runId}`], { encoding: 'utf8' }).stdout.trim();
@@ -56,6 +56,21 @@ describe('ProjectRunner', () => {
     expect(result.steps.map(step => [step.name, step.status])).toEqual([['install', 'failed'], ['test', 'skipped']]);
     expect(result.steps[0].output).toContain('broken-install');
     expect(volumes(result.runId)).toBe('');
+  }, 100000);
+
+  itWith('javascript')('turns the network on for the build only when asked, and explains network failures', async () => {
+    const lookup = "node -e \"require('node:dns').lookup('registry.npmjs.org', e => { if (e) { console.error(e.code); process.exit(1); } })\"";
+    const files = { 'package.json': JSON.stringify({ scripts: { build: lookup, test: lookup } }) };
+    const summary = ({ steps }: { steps: StepResult[] }) => steps.map(step => [step.name, step.status]);
+
+    const offline = await run(files);
+    expect(summary(offline)).toEqual([['install', 'passed'], ['build', 'failed'], ['test', 'failed']]);
+    expect(offline.steps[1].note).toContain('allowBuildNetwork');
+
+    const online = await run(files, { allowBuildNetwork: true });
+    expect(summary(online)).toEqual([['install', 'passed'], ['build', 'passed'], ['test', 'failed']]);
+    expect(online.steps[1].note).toBeUndefined();
+    expect(online.steps[2].note).toContain('always off');
   }, 100000);
 
   itWith('go')('reports each Go test', async () => {

@@ -1,4 +1,5 @@
 import { PRDDocument, PRDRequirement } from '../types/project.js';
+import { PRDSection, selectSections } from './prd-sections.js';
 import { Logger } from '../utils/logger.js';
 import { createHash } from 'crypto';
 
@@ -11,13 +12,15 @@ export class PRDParser {
   parsePRD(prdContent: string): PRDDocument {
     this.logger.info('Parsing PRD document');
 
-    const requirements = this.extractRequirements(prdContent);
+    const { sections, ignoredSections } = selectSections(prdContent);
+    const requirements = this.extractRequirements(sections);
     const title = this.extractTitle(prdContent);
     const metadata = this.extractMetadata(prdContent);
 
     const document: PRDDocument = {
       title,
       requirements,
+      ignoredSections,
       metadata
     };
 
@@ -56,19 +59,11 @@ export class PRDParser {
     return metadata;
   }
 
-  private extractRequirements(content: string): PRDRequirement[] {
-    const requirements: PRDRequirement[] = [];
-    const lines = content.split('\n');
-
-    // Parse different sections
-    const sections = this.identifySections(lines);
-
-    for (const section of sections) {
-      const sectionRequirements = this.parseSection(section);
-      requirements.push(...sectionRequirements);
-    }
-
-    return this.assignIds(requirements);
+  private extractRequirements(sections: PRDSection[]): PRDRequirement[] {
+    return this.assignIds(sections.flatMap(({ heading, statements }) => {
+      const category = this.categorizeSection(heading);
+      return statements.map(statement => this.describeRequirement(statement, category));
+    }));
   }
 
   private assignIds(requirements: PRDRequirement[]): PRDRequirement[] {
@@ -80,40 +75,6 @@ export class PRDParser {
       seen.set(hash, occurrence);
       return { ...requirement, id: occurrence === 1 ? `REQ-${hash}` : `REQ-${hash}-${occurrence}` };
     });
-  }
-
-  private identifySections(lines: string[]): Array<{ type: string; content: string; category: 'frontend' | 'backend' | 'fullstack' }> {
-    const sections: Array<{ type: string; content: string; category: 'frontend' | 'backend' | 'fullstack' }> = [];
-    let currentSection: { type: string; content: string; category: 'frontend' | 'backend' | 'fullstack' } | null = null;
-
-    for (const line of lines) {
-      const trimmed = line.trim().toLowerCase();
-
-      // Detect section headers
-      if (trimmed.startsWith('#') || trimmed.startsWith('##')) {
-        // Save previous section
-        if (currentSection && currentSection.content.trim()) {
-          sections.push(currentSection);
-        }
-
-        // Start new section
-        const category = this.categorizeSection(trimmed);
-        currentSection = {
-          type: trimmed,
-          content: '',
-          category
-        };
-      } else if (currentSection) {
-        currentSection.content += line + '\n';
-      }
-    }
-
-    // Add last section
-    if (currentSection && currentSection.content.trim()) {
-      sections.push(currentSection);
-    }
-
-    return sections;
   }
 
   private categorizeSection(sectionHeader: string): 'frontend' | 'backend' | 'fullstack' {
@@ -128,43 +89,16 @@ export class PRDParser {
     return 'fullstack'; // Default to fullstack if unclear
   }
 
-  private parseSection(section: { type: string; content: string; category: 'frontend' | 'backend' | 'fullstack' }): PRDRequirement[] {
-    const requirements: PRDRequirement[] = [];
-    const lines = section.content.split('\n').map(line => line.trim()).filter(line => line);
-
-    for (const line of lines) {
-      const requirement = this.parseRequirementLine(line, section.category);
-      if (requirement) {
-        requirements.push(requirement);
-      }
-    }
-
-    return requirements;
-  }
-
-  private parseRequirementLine(line: string, category: 'frontend' | 'backend' | 'fullstack'): PRDRequirement | null {
-    // Skip empty lines and headers
-    if (!line || line.startsWith('#')) return null;
-
-    const listItem = line.match(/^(?:\d+[.)]|[-*])\s*(.+)$/);
-    const isStatement = /\b(should|must|will|shall)\b/i.test(line);
-    const description = listItem ? listItem[1] : isStatement ? line : '';
-    if (!description) return null;
-
-    // Determine requirement type based on content
+  private describeRequirement(description: string, category: PRDRequirement['category']): PRDRequirement {
     const type = this.determineRequirementType(description);
-    const priority = this.determinePriority(description);
-    const testable = this.isTestable(description, type);
-    const acceptance = this.extractAcceptanceCriteria(description);
-
     return {
       id: '',
       type,
       category,
-      description: description.trim(),
-      acceptance,
-      priority,
-      testable
+      description,
+      acceptance: this.extractAcceptanceCriteria(description),
+      priority: this.determinePriority(description),
+      testable: this.isTestable(description, type)
     };
   }
 

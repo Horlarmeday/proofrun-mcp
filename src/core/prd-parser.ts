@@ -1,6 +1,6 @@
 import { PRDDocument, PRDRequirement } from '../types/project.js';
 import { Logger } from '../utils/logger.js';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 
 const mentions = (text: string, words: string[]): boolean =>
   new RegExp(`\\b(?:${words.join('|')})s?\\b`, 'i').test(text);
@@ -147,7 +147,7 @@ export class PRDParser {
     const acceptance = this.extractAcceptanceCriteria(description);
 
     return {
-      id: uuidv4(),
+      id: randomUUID(),
       type,
       category,
       description: description.trim(),

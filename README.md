@@ -2,7 +2,7 @@
 
 An MCP server that lets an AI assistant run tests against code it has written, and check the structure and syntax of a project.
 
-> **Early development. There is no sandbox yet.** `run_tests` executes code directly on your machine with your user's permissions. Only use it with code you trust. Running code in a container is the next milestone.
+> **Early development.** Code runs in locked-down containers, but the server cannot verify requirements yet.
 
 ## What works today
 
@@ -16,12 +16,15 @@ Requirements are listed as `not_verified`, because the server does not run your 
 
 ## Install
 
-Requires Node.js 18.19 or later, plus the toolchain of each language you want to run (`python3`, `java`, `go`, `rustc`, `gcc`, `g++`). JavaScript and TypeScript need nothing extra.
+Requires Node.js 18.19 or later and [Docker](https://docs.docker.com/get-docker/).
 
 ```bash
 npm install
 npm run build
+node dist/server.js setup javascript python
 ```
+
+`setup` downloads the container images for the languages you name, or for every language if you name none (several GB). Nothing is downloaded while tests run.
 
 Add the server to your MCP client's configuration:
 
@@ -48,6 +51,8 @@ The server communicates over stdio only. Logs go to stderr.
 | `validate_code` | No | Check one snippet's syntax |
 | `analyze_project_structure` | No | Detect frameworks, database, tests and docs |
 | `evaluate_fullstack_project` | No | Structure, syntax problems and the list of PRD requirements |
+
+Each test runs in its own container with a fresh copy of the submitted files, and up to five run at once. Tests cannot see each other's changes, and third-party packages are not installed.
 
 A test passes when its program exits with code 0. In JavaScript use `node:assert`: a failing `console.assert` prints a message but still exits with 0.
 
@@ -79,12 +84,16 @@ Set these as environment variables in your MCP client's configuration.
 
 ## Security
 
-- File paths that leave the submission directory are rejected.
-- Executed code receives a short list of environment variables, not the server's full environment.
-- A test that exceeds its time limit is killed along with its child processes.
+Submitted code only ever runs in a container that has:
 
-None of this is isolation: executed code can still read your files and use the network. `MCP_ENABLE_DOCKER=true` makes the server refuse to start, because container execution does not exist yet.
+- no network access
+- no access to your files, except a read-only copy of what was submitted
+- a read-only system, no Linux capabilities and a non-root user
+- limits of 1 GB memory, 2 CPUs, 256 processes and the test's time limit
 
+Syntax checks for C, C++, Go, Java and Rust run in the same kind of container. JavaScript, TypeScript, JSON and Python are parsed on your machine without being executed.
+
+Containers share the host's kernel, so this is strong isolation but not a virtual machine. 
 ## Development
 
 ```bash
@@ -94,7 +103,7 @@ npm run lint
 npm run typecheck
 ```
 
-Java, Rust, Go, C and C++ tests are skipped when the toolchain is not installed.
+Tests for a language are skipped when its container image is not installed.
 
 ## License
 

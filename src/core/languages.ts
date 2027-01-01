@@ -1,62 +1,82 @@
-import { createRequire } from 'module';
-import path from 'path';
-import { pathToFileURL } from 'url';
-
-export interface Command {
-  command: string;
-  args: string[];
+export interface ContainerImage {
+  name: string;
+  dockerfile?: string;
 }
 
-export interface ExecutionPlan {
-  compile?: Command;
-  run: Command;
-}
-
-interface Language {
+export interface Language {
   extension: string;
-  plan: (source: string, binary: string) => ExecutionPlan;
+  image: ContainerImage;
+  compile?: (source: string) => string[];
+  run: (source: string) => string[];
+  check?: (source: string, code: string) => string[];
 }
 
-const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
+const BINARY = '/tmp/program';
+const TSX_VERSION = '4.23.18';
 
-const compiled = (command: string, args: (source: string, binary: string) => string[]) =>
-  (source: string, binary: string): ExecutionPlan => ({
-    compile: { command, args: args(source, binary) },
-    run: { command: binary, args: [] }
-  });
+const cToolchain: ContainerImage = {
+  name: 'proofrun-gcc:trixie',
+  dockerfile: [
+    'FROM debian:trixie-slim',
+    'RUN apt-get update && apt-get install -y --no-install-recommends g++ libc6-dev && rm -rf /var/lib/apt/lists/*'
+  ].join('\n')
+};
 
 const LANGUAGES: Record<string, Language> = {
   javascript: {
     extension: '.js',
-    plan: source => ({ run: { command: process.execPath, args: [source] } })
+    image: { name: 'node:22-slim' },
+    run: source => ['node', source]
   },
   typescript: {
     extension: '.ts',
-    plan: source => ({ run: { command: process.execPath, args: ['--import', tsxLoader, source] } })
+    image: {
+      name: `proofrun-typescript:tsx-${TSX_VERSION}`,
+      dockerfile: `FROM node:22-slim\nRUN npm install --global tsx@${TSX_VERSION}`
+    },
+    run: source => ['tsx', source]
   },
   python: {
     extension: '.py',
-    plan: source => ({ run: { command: 'python3', args: [source] } })
+    image: { name: 'python:3.13-slim' },
+    run: source => ['python3', source]
   },
   java: {
     extension: '.java',
-    plan: source => ({ run: { command: 'java', args: ['--class-path', path.dirname(source), source] } })
+    image: { name: 'eclipse-temurin:21-jdk' },
+    run: source => ['java', '--class-path', '.', source],
+    check: source => ['javac', '-proc:none', '-d', '/tmp', source]
   },
   go: {
     extension: '.go',
-    plan: source => ({ run: { command: 'go', args: ['run', source] } })
+    image: { name: 'golang:1.25' },
+    compile: source => ['go', 'build', '-o', BINARY, source],
+    run: () => [BINARY],
+    check: source => ['gofmt', '-e', source]
   },
   rust: {
     extension: '.rs',
-    plan: compiled('rustc', (source, binary) => ['--edition', '2021', '-o', binary, source])
+    image: { name: 'rust:1-slim' },
+    compile: source => ['rustc', '--edition', '2021', '-o', BINARY, source],
+    run: () => [BINARY],
+    check: (source, code) => [
+      'rustc', '--edition', '2021', '--crate-type', /\bfn\s+main\s*\(/.test(code) ? 'bin' : 'lib',
+      '--emit', 'metadata', '--out-dir', '/tmp', source
+    ]
   },
   cpp: {
     extension: '.cpp',
-    plan: compiled('g++', (source, binary) => ['-o', binary, source])
+    image: cToolchain,
+    compile: source => ['g++', '-o', BINARY, source],
+    run: () => [BINARY],
+    check: source => ['g++', '-fsyntax-only', source]
   },
   c: {
     extension: '.c',
-    plan: compiled('gcc', (source, binary) => ['-o', binary, source, '-lm'])
+    image: cToolchain,
+    compile: source => ['gcc', '-o', BINARY, source, '-lm'],
+    run: () => [BINARY],
+    check: source => ['gcc', '-fsyntax-only', source]
   }
 };
 

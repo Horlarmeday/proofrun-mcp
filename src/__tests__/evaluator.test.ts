@@ -1,4 +1,5 @@
 import { CodeEvaluator } from '../core/evaluator';
+import { getLanguage } from '../core/languages';
 import { Logger } from '../utils/logger';
 import { ServerConfig } from '../types';
 import fs from 'fs-extra';
@@ -6,7 +7,9 @@ import os from 'os';
 import path from 'path';
 import { spawnSync } from 'child_process';
 
-const installed = (command: string, flag = '--version') => spawnSync(command, [flag]).status === 0;
+const imageInstalled = (language: string) =>
+  spawnSync('docker', ['image', 'inspect', getLanguage(language).image.name]).status === 0;
+const itWith = (language: string) => (imageInstalled(language) ? it : it.skip);
 
 describe('CodeEvaluator', () => {
   let evaluator: CodeEvaluator;
@@ -99,7 +102,7 @@ describe('CodeEvaluator', () => {
   });
 
   describe('runTests', () => {
-    it('should execute JavaScript tests successfully', async () => {
+    itWith('javascript')('should execute JavaScript tests successfully', async () => {
       const submission = await evaluator.submitCode({
         files: [{
           path: 'main.js',
@@ -123,7 +126,7 @@ describe('CodeEvaluator', () => {
       expect(results[0].output).toContain('Test passed');
     });
 
-    it('should handle test execution errors', async () => {
+    itWith('javascript')('should handle test execution errors', async () => {
       const submission = await evaluator.submitCode({
         files: [{
           path: 'main.js',
@@ -186,46 +189,39 @@ describe('CodeEvaluator', () => {
 
   describe('execution', () => {
     const run = async (language: string, testCode: string, timeout = 30000) => {
-      const { id } = await evaluator.submitCode({ files: [] });
+      const { id } = await evaluator.submitCode({
+        files: [{ path: 'data/input.txt', content: 'submitted', language: 'text' }]
+      });
       const [result] = await evaluator.runTests(id, [{ name: language, testCode, language, timeout }]);
-      expect(await fs.readdir(path.join(tempDir, id))).toEqual([]);
+      expect(await fs.readdir(path.join(tempDir, id))).toEqual(['data']);
+      expect(await fs.readFile(path.join(tempDir, id, 'data/input.txt'), 'utf8')).toBe('submitted');
       return result;
     };
 
-    it('does not expose the server environment', async () => {
-      process.env.PROOFRUN_CANARY = 'secret';
-      try {
-        const result = await run('javascript', 'console.log(JSON.stringify(process.env))');
-        expect(result.success).toBe(true);
-        expect(result.output).not.toContain('PROOFRUN_CANARY');
-      } finally {
-        delete process.env.PROOFRUN_CANARY;
-      }
-    });
-
-    const programs: Array<[string, string, string, string?]> = [
-      ['typescript', 'const greeting: string = "hi"; console.log(greeting);', process.execPath],
-      ['python', 'print("hi")', 'python3'],
-      ['c', '#include <stdio.h>\nint main(){puts("hi");return 0;}', 'gcc'],
-      ['cpp', '#include <iostream>\nint main(){std::cout << "hi";}', 'g++'],
-      ['java', 'public class Main { public static void main(String[] a) { System.out.println("hi"); } }', 'java', '-version'],
-      ['rust', 'fn main() { println!("hi"); }', 'rustc'],
-      ['go', 'package main\nimport "fmt"\nfunc main() { fmt.Println("hi") }', 'go', 'version']
+    const programs: Array<[string, string]> = [
+      ['typescript', 'enum Word { Hi = "hi" } const greeting: Word = Word.Hi; console.log(greeting);'],
+      ['python', 'print("hi")'],
+      ['c', '#include <math.h>\n#include <stdio.h>\nint main(int argc, char **argv){printf("hi %f", sqrt(argc));return 0;}'],
+      ['cpp', '#include <iostream>\nint main(){std::cout << "hi";}'],
+      ['java', 'public class Main { public static void main(String[] a) { System.out.println("hi"); } }'],
+      ['rust', 'fn main() { println!("hi"); }'],
+      ['go', 'package main\nimport "fmt"\nfunc main() { fmt.Println("hi") }']
     ];
-    for (const [language, code, command, flag] of programs) {
-      (installed(command, flag) ? it : it.skip)(`runs ${language}`, async () => {
+    for (const [language, code] of programs) {
+      itWith(language)(`runs ${language}`, async () => {
         const result = await run(language, code);
         expect(result.error).toBeUndefined();
-        expect(result.success).toBe(true);
+        expect(result).toMatchObject({ success: true, exitCode: 0 });
         expect(result.output).toContain('hi');
-      }, 40000);
+      }, 60000);
     }
 
-    it('reports compile errors', async () => {
+    itWith('c')('reports compile errors', async () => {
       const result = await run('c', 'int main( {');
       expect(result.success).toBe(false);
       expect(result.error).toContain('Compilation failed');
-    });
+      expect(result.error).toContain('error:');
+    }, 20000);
 
     it('fails unsupported languages', async () => {
       const result = await run('cobol', 'garbage');
@@ -233,16 +229,101 @@ describe('CodeEvaluator', () => {
       expect(result.error).toContain('Unsupported language: cobol');
     });
 
-    it('kills a timed-out test together with its child processes', async () => {
+    itWith('javascript')('can use submitted files but never changes them on the host', async () => {
+      const result = await run('javascript', `
+        const fs = require('node:fs');
+        require('node:assert').equal(fs.readFileSync('data/input.txt', 'utf8'), 'submitted');
+        fs.writeFileSync('data/input.txt', 'changed');
+        fs.writeFileSync('new.txt', 'new');
+        for (const target of ['/src/new.txt', '/etc/new.txt']) {
+          require('node:assert').throws(() => fs.writeFileSync(target, 'x'), /EROFS|EACCES/);
+        }
+      `);
+      expect(result.error).toBeUndefined();
+    }, 20000);
+
+    itWith('javascript')('hides the host environment, files and network', async () => {
+      process.env.PROOFRUN_CANARY = 'visible';
+      try {
+        const result = await run('javascript', `
+          const assert = require('node:assert');
+          assert.equal(process.env.PROOFRUN_CANARY, undefined);
+          assert.equal(require('node:fs').existsSync(${JSON.stringify(os.homedir())}), false);
+          assert.equal(require('node:fs').existsSync('/var/run/docker.sock'), false);
+          assert.notEqual(process.getuid(), 0);
+          assert.deepEqual(Object.keys(require('node:os').networkInterfaces()).filter(name => name !== 'lo'), []);
+          const socket = require('node:net').connect({ host: '1.1.1.1', port: 443, timeout: 3000 });
+          socket.on('connect', () => process.exit(9));
+          socket.on('timeout', () => process.exit(8));
+          socket.on('error', error => process.exit(error.code === 'ENETUNREACH' ? 0 : 7));
+        `);
+        expect(result).toMatchObject({ success: true, exitCode: 0 });
+      } finally {
+        delete process.env.PROOFRUN_CANARY;
+      }
+    }, 20000);
+
+    itWith('javascript')('kills a timed-out test together with its child processes', async () => {
       const result = await run(
         'javascript',
-        'process.on("SIGTERM",()=>{});require("child_process").spawn("sleep",["20"],{stdio:"inherit"});setInterval(()=>{},1000)',
-        700
+        'process.on("SIGTERM",()=>{});require("child_process").spawn("sleep",["60"],{stdio:"inherit",detached:true});setInterval(()=>{},1000)',
+        1000
       );
       expect(result.success).toBe(false);
-      expect(result.error).toBe('Timed out after 700ms');
+      expect(result.error).toBe('Timed out after 1000ms');
       expect(result.executionTime).toBeLessThan(5000);
-    }, 10000);
+    }, 20000);
+
+    itWith('python')('stops a test that exceeds the memory limit', async () => {
+      const result = await run('python', 'blocks = []\nwhile True: blocks.append(bytearray(50 * 1024 * 1024))');
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('Stopped: the memory limit was exceeded');
+    }, 40000);
+
+    itWith('python')('limits the number of processes', async () => {
+      const result = await run('python', `
+import os, sys, time
+children = 0
+try:
+    while children < 1000:
+        if os.fork() == 0:
+            time.sleep(30)
+            os._exit(0)
+        children += 1
+except OSError:
+    print(children)
+    sys.exit(0)
+sys.exit(1)
+`);
+      expect(result.success).toBe(true);
+      expect(Number(result.output)).toBeLessThan(256);
+    }, 40000);
+
+    itWith('javascript')('truncates excessive output but keeps its end', async () => {
+      const result = await run('javascript', `
+        for (let i = 0; i < 200; i++) require('node:fs').writeSync(2, 'x'.repeat(50000));
+        console.error('the end');
+        process.exit(3);
+      `);
+      expect(result.exitCode).toBe(3);
+      expect(result.stderr?.length).toBeLessThan(1.1 * 1024 * 1024);
+      expect(result.stderr).toContain('[output truncated]');
+      expect(result.stderr).toContain('the end');
+    }, 20000);
+
+    itWith('javascript')('runs tests in parallel, isolated and in order', async () => {
+      const { id } = await evaluator.submitCode({ files: [{ path: 'a.txt', content: 'a', language: 'text' }] });
+      const testCases = Array.from({ length: 7 }, (_, index) => ({
+        name: `test ${index}`,
+        language: 'javascript',
+        testCode: `const fs = require('node:fs');
+          require('node:assert').equal(fs.readdirSync('.').length, 2);
+          fs.writeFileSync('b.txt', ''); console.log(${index});`
+      }));
+      const results = await evaluator.runTests(id, testCases);
+      expect(results.map(result => result.output.trim())).toEqual(['0', '1', '2', '3', '4', '5', '6']);
+      expect(results.every(result => result.success)).toBe(true);
+    }, 40000);
 
     it('rejects an empty test list', async () => {
       const { id } = await evaluator.submitCode({ files: [] });
@@ -258,8 +339,7 @@ describe('CodeEvaluator', () => {
     it.each([
       ['typescript', 'const a: number = 1;', 'const a: = 1;'],
       ['python', 'x = 1', 'def f(:'],
-      ['javascript', 'export const a = 1;', 'export const = 1;'],
-      ['c', 'int main(void){return 0;}', 'int main( {']
+      ['javascript', 'export const a = 1;', 'export const = 1;']
     ])('separates valid from invalid %s', async (language, good, bad) => {
       expect(await evaluator.validateCode(good, language)).toEqual({ valid: true, errors: [] });
       const result = await evaluator.validateCode(bad, language);
@@ -267,10 +347,24 @@ describe('CodeEvaluator', () => {
       expect(result.errors.length).toBeGreaterThan(0);
     });
 
-    (installed('go', 'version') ? it : it.skip)('separates valid from invalid go', async () => {
-      expect((await evaluator.validateCode('package main\nfunc main() {}', 'go')).valid).toBe(true);
-      expect((await evaluator.validateCode('package main\nfunc main( {', 'go')).valid).toBe(false);
-    });
+    const compiledSnippets: Array<[string, string, string]> = [
+      ['c', 'int main(void){return 0;}', 'int main( {'],
+      ['cpp', 'int main(){return 0;}', 'int main( {'],
+      ['go', 'package main\nfunc main() {}', 'package main\nfunc main( {'],
+      ['java', 'public class Shop { void open() {} }', 'public class {'],
+      ['rust', 'pub fn open() {}', 'pub fn']
+    ];
+    for (const [language, good, bad] of compiledSnippets) {
+      itWith(language)(`separates valid from invalid ${language}`, async () => {
+        const [valid, invalid] = await Promise.all([
+          evaluator.validateCode(good, language),
+          evaluator.validateCode(bad, language)
+        ]);
+        expect(valid).toEqual({ valid: true, errors: [] });
+        expect(invalid.valid).toBe(false);
+        expect(invalid.errors.length).toBeGreaterThan(0);
+      }, 40000);
+    }
 
     it('rejects unsupported languages', async () => {
       await expect(evaluator.validateCode('x', 'cobol')).rejects.toThrow('Unsupported language');

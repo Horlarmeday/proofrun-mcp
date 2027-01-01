@@ -4,12 +4,15 @@ import path from 'path';
 import ts from 'typescript';
 import { ProjectFile, SyntaxReport } from '../types/project.js';
 import { ToolNotInstalledError, runProcess } from '../utils/process.js';
-import { Command, getLanguage } from './languages.js';
+import { getLanguage } from './languages.js';
+import { Sandbox } from './sandbox.js';
 
 const CHECK_TIMEOUT_MS = 30000;
 const MAX_ERRORS_PER_FILE = 5;
 const SCRIPT_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts']);
 const COMMENTED_JSON = /^(ts|js)config(\..+)?\.json$/;
+
+const PUBLIC_JAVA_TYPE = /^\s*public\s+(?:(?:final|abstract|sealed|strictfp)\s+)*(?:class|interface|enum|record)\s+(\w+)/m;
 
 const PYTHON_CHECK = `
 import json, sys
@@ -25,7 +28,8 @@ print(json.dumps(problems))
 async function checkPython(sources: string[]): Promise<Map<number, string>> {
   const outcome = await runProcess('python3', ['-I', '-W', 'ignore', '-c', PYTHON_CHECK], {
     timeout: CHECK_TIMEOUT_MS,
-    input: JSON.stringify(sources)
+    input: JSON.stringify(sources),
+    maxOutput: Infinity
   });
   if (outcome.exitCode !== 0) {
     throw new Error(`Python syntax check failed: ${outcome.stderr || 'timed out'}`);
@@ -105,58 +109,44 @@ export async function checkProjectSyntax(files: ProjectFile[]): Promise<SyntaxRe
   return report;
 }
 
-function snippetCommand(language: string, code: string, directory: string): { file: string; check: Command } {
-  const file = (name: string) => path.join(directory, name);
-  switch (language) {
-    case 'javascript': {
-      const isModule = /^\s*(import\s*[\w{*'"]|export\s)/m.test(code);
-      const source = file(isModule ? 'snippet.mjs' : 'snippet.cjs');
-      return { file: source, check: { command: process.execPath, args: ['--check', source] } };
-    }
-    case 'java': {
-      const publicType = code.match(/^\s*public\s+(?:(?:final|abstract|sealed|strictfp)\s+)*(?:class|interface|enum|record)\s+(\w+)/m);
-      const source = file(`${publicType?.[1] ?? 'Snippet'}.java`);
-      return { file: source, check: { command: 'javac', args: ['-proc:none', '-d', directory, source] } };
-    }
-    case 'go': {
-      const source = file('snippet.go');
-      return { file: source, check: { command: 'gofmt', args: ['-e', source] } };
-    }
-    case 'rust': {
-      const source = file('snippet.rs');
-      const crateType = /\bfn\s+main\s*\(/.test(code) ? 'bin' : 'lib';
-      return {
-        file: source,
-        check: {
-          command: 'rustc',
-          args: ['--edition', '2021', '--crate-type', crateType, '--emit', 'metadata', '--out-dir', directory, source]
-        }
-      };
-    }
-    default: {
-      const source = file(`snippet${getLanguage(language).extension}`);
-      return { file: source, check: { command: language === 'c' ? 'gcc' : 'g++', args: ['-fsyntax-only', source] } };
-    }
-  }
-}
-
-export async function checkSnippet(code: string, languageName: string): Promise<string[]> {
-  const language = languageName.toLowerCase();
-  getLanguage(language);
-
-  if (language === 'typescript') return checkScript('snippet.ts', code);
-  if (language === 'python') return Array.from((await checkPython([code])).values());
-
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-validate-'));
+async function checkJavaScript(code: string): Promise<string[]> {
+  const isModule = /^\s*(import\s*[\w{*'"]|export\s)/m.test(code);
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'proofrun-validate-'));
   try {
-    const { file, check } = snippetCommand(language, code, directory);
-    await fs.writeFile(file, code);
-    const outcome = await runProcess(check.command, check.args, { timeout: CHECK_TIMEOUT_MS });
-    if (outcome.timedOut) throw new Error(`Validation timed out after ${CHECK_TIMEOUT_MS}ms`);
-    if (outcome.exitCode === 0) return [];
-    const errors = outcome.stderr.split('\n').filter(line => line.trim());
-    return errors.length > 0 ? errors : [`${check.command} exited with code ${outcome.exitCode}`];
+    const source = path.join(directory, isModule ? 'snippet.mjs' : 'snippet.cjs');
+    await fs.writeFile(source, code);
+    const outcome = await runProcess(process.execPath, ['--check', source], { timeout: CHECK_TIMEOUT_MS });
+    return outcome.exitCode === 0 ? [] : nonEmptyLines(outcome.stderr, 'Syntax check failed');
   } finally {
     await fs.remove(directory);
   }
+}
+
+function nonEmptyLines(output: string, fallback: string): string[] {
+  const lines = output.split('\n').filter(line => line.trim());
+  return lines.length > 0 ? lines : [fallback];
+}
+
+export async function checkSnippet(code: string, languageName: string, sandbox: Sandbox): Promise<string[]> {
+  const name = languageName.toLowerCase();
+  const language = getLanguage(name);
+
+  if (name === 'javascript') return checkJavaScript(code);
+  if (name === 'typescript') return checkScript('snippet.ts', code);
+  if (name === 'python') return Array.from((await checkPython([code])).values());
+  if (!language.check) throw new Error(`Validation is not available for ${languageName}`);
+
+  const publicType = name === 'java' ? code.match(PUBLIC_JAVA_TYPE)?.[1] : undefined;
+  const fileName = `${publicType ?? 'snippet'}${language.extension}`;
+  const outcome = await sandbox.run({
+    image: language.image,
+    language: name,
+    fileName,
+    code,
+    run: language.check(fileName, code),
+    compileTimeout: 0,
+    runTimeout: CHECK_TIMEOUT_MS
+  });
+  if (outcome.status !== 'exit') throw new Error(`Validation did not finish: ${outcome.status}`);
+  return outcome.exitCode === 0 ? [] : nonEmptyLines(outcome.stderr, `Exited with code ${outcome.exitCode}`);
 }

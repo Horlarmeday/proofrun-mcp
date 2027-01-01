@@ -29,13 +29,14 @@ Complexity: S = small, M = medium, L = large.
 
 ## Phase 2: Make it useful
 
-- [ ] (M) Upgrade the MCP SDK from 0.5.0 to 1.x with validated tool inputs and structured output
+- [x] (M) Upgrade the MCP SDK from 0.5.0 to 1.x with validated tool inputs and structured output
 - [ ] (L) Accept a local project path, so clients do not have to send every file's content
 - [ ] (L) Detect and run the project's real install, build, lint and test commands; parse framework results and coverage
-- [ ] (L) Container sandbox: no network by default, CPU, memory, process and output limits, whole-process-tree timeout
+- [x] (L) Container sandbox: no network by default, CPU, memory, process and output limits, whole-process-tree timeout
 - [ ] (L) PRD compliance with evidence: each requirement is verified, failed or not verified, and links to the test or code behind it
 - [ ] (M) Parse manifests for framework detection instead of substring matching
-- [ ] (M) Honour `maxConcurrentExecutions`; add workspace cleanup, progress and cancellation
+- [x] (S) Honour `maxConcurrentExecutions`
+- [ ] (M) Add workspace cleanup, progress and cancellation
 
 ## Phase 3: Make it a credible open-source project
 
@@ -49,6 +50,31 @@ Complexity: S = small, M = medium, L = large.
 - [ ] (S) Rewrite docker/README.md once the Docker build is fixed
 - [ ] (S) Issue and PR templates, labelled starter issues, a demo recording
 - [ ] (M) Automated releases to npm with provenance, and a listing in the MCP registry
+
+## Review: Phase 2 so far (SDK upgrade and sandbox)
+
+### Changes
+- `core/sandbox.ts`: one throwaway Docker container per test, with no network, a read-only system, an unprivileged user, and limits on memory, CPU, processes, time and output
+- `setup.ts`: `proofrun-mcp setup [language...]` installs the container images
+- `schemas.ts`, `server.ts`: MCP SDK 1.32 with validated inputs and structured outputs
+- Dependencies: uuid removed, tsx back to a development dependency, zod added
+
+### Decisions
+- There is no native execution mode
+- Images are never downloaded during a tool call, because that could exceed the client's timeout
+- C, C++, Go, Java and Rust syntax checks run in the container, because compiler errors can quote host files
+- Phase 1's environment allowlist was removed: submitted code no longer runs as a host process
+- `success` was removed from tools where it was always true; failures use the MCP `isError` flag
+
+### Evidence
+- All 92 tests pass with every language image installed; lint and typecheck are clean; no known production vulnerabilities
+- Tests cover network access, host files and environment, writes, memory, processes, output, timeouts and parallel isolation
+- The installed package was driven by the official MCP client; a running container stopped by itself after the server was killed
+
+### Known limits
+- Tested with Docker Desktop on macOS only, not Linux, Windows or Podman
+- Third-party packages are not available inside the sandbox; running real projects needs an install step
+- Images are pinned by tag, not by digest
 
 ## Review: Phase 1
 
@@ -74,8 +100,5 @@ Complexity: S = small, M = medium, L = large.
 - The packed tarball was installed in an empty project and its command answered over stdio
 
 ### Known limits
-- Executed code is not isolated: it can read files and use the network until the Phase 2 container work is done
-- 3 production vulnerabilities remain (MCP SDK, zod, uuid); the first two need the Phase 2 SDK upgrade
-- Output size is not limited, and tool inputs are not validated against their schemas
 - Windows was not tested
 - The Docker image build was not touched or tested

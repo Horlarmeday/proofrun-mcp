@@ -1,14 +1,10 @@
 import { spawn } from 'child_process';
 
-const INHERITED_ENV = [
-  'PATH', 'HOME', 'USERPROFILE', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL',
-  'SystemRoot', 'PATHEXT', 'COMSPEC', 'APPDATA', 'LOCALAPPDATA',
-  'JAVA_HOME', 'GOROOT', 'GOPATH', 'GOCACHE', 'CARGO_HOME', 'RUSTUP_HOME'
-];
+const DEFAULT_MAX_OUTPUT = 1024 * 1024;
+const TAIL_LENGTH = 4096;
 
 export interface ProcessOutcome {
   exitCode: number | null;
-  signal: NodeJS.Signals | null;
   stdout: string;
   stderr: string;
   timedOut: boolean;
@@ -21,57 +17,55 @@ export class ToolNotInstalledError extends Error {
   }
 }
 
-export function childEnvironment(): NodeJS.ProcessEnv {
-  return Object.fromEntries(
-    INHERITED_ENV.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]])
-  );
+class BoundedOutput {
+  private head = '';
+  private tail = '';
+  private truncated = false;
+
+  constructor(private limit: number) {}
+
+  append(chunk: string): void {
+    const room = this.limit - this.head.length;
+    this.head += chunk.slice(0, room);
+    const rest = chunk.slice(room);
+    if (!rest) return;
+    const combined = this.tail + rest;
+    this.truncated ||= combined.length > TAIL_LENGTH;
+    this.tail = combined.slice(-TAIL_LENGTH);
+  }
+
+  toString(): string {
+    return this.head + (this.truncated ? '\n[output truncated]\n' : '') + this.tail;
+  }
 }
 
 export function runProcess(
   command: string,
   args: string[],
-  options: { timeout: number; cwd?: string; input?: string }
+  options: { timeout: number; input?: string; maxOutput?: number }
 ): Promise<ProcessOutcome> {
   return new Promise((resolve, reject) => {
-    const ownsProcessGroup = process.platform !== 'win32';
-    const child = spawn(command, args, {
-      cwd: options.cwd,
-      env: childEnvironment(),
-      stdio: 'pipe',
-      detached: ownsProcessGroup
-    });
-
-    let stdout = '';
-    let stderr = '';
+    const child = spawn(command, args, { stdio: 'pipe', env: process.env });
+    const limit = options.maxOutput ?? DEFAULT_MAX_OUTPUT;
+    const stdout = new BoundedOutput(limit);
+    const stderr = new BoundedOutput(limit);
     let timedOut = false;
 
     const timer = setTimeout(() => {
       timedOut = true;
-      if (ownsProcessGroup && child.pid) {
-        try {
-          process.kill(-child.pid, 'SIGKILL');
-          return;
-        } catch {
-          // ! the group may already have exited, so fall back to the child itself
-        }
-      }
       child.kill('SIGKILL');
     }, options.timeout);
 
-    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
-    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    child.stdout.setEncoding('utf8').on('data', chunk => stdout.append(chunk));
+    child.stderr.setEncoding('utf8').on('data', chunk => stderr.append(chunk));
 
     child.on('error', (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
       reject(error.code === 'ENOENT' ? new ToolNotInstalledError(command) : error);
     });
-    child.on('close', (exitCode, signal) => {
+    child.on('close', exitCode => {
       clearTimeout(timer);
-      if (stderr.includes('Unable to locate a Java Runtime')) {
-        reject(new ToolNotInstalledError(command));
-        return;
-      }
-      resolve({ exitCode, signal, stdout, stderr, timedOut });
+      resolve({ exitCode, stdout: stdout.toString(), stderr: stderr.toString(), timedOut });
     });
 
     // ! a child that exits without reading stdin raises EPIPE, which its exit code already covers

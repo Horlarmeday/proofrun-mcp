@@ -4,10 +4,10 @@ This guide will help you set up the MCP Test Suite server for local development 
 
 ## Prerequisites
 
-- Node.js 18+
+- Node.js 18.19+
 - npm or yarn
 - Git
-- Supported languages installed locally (Python 3, Java, Go, Rust, etc.)
+- Docker, which runs all submitted code
 
 ## Installation Steps
 
@@ -18,6 +18,7 @@ git clone <your-repo-url>
 cd test-suite
 npm install
 npm run build
+node dist/server.js setup javascript python
 ```
 
 ### 2. Configuration
@@ -37,8 +38,7 @@ npm start
 
 The server logs to stderr and then waits for an MCP client on stdin:
 ```
-[2024-01-15T10:00:00.000Z] [INFO] MCP Test Suite Server initialized
-[2024-01-15T10:00:00.000Z] [INFO] MCP Test Suite Server started on stdio
+[2024-01-15T10:00:00.000Z] [INFO] proofrun-mcp ready on stdio
 ```
 
 ## IDE Integration

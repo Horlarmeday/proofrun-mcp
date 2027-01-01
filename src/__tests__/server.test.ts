@@ -2,9 +2,13 @@ import { ChildProcessWithoutNullStreams, spawn, spawnSync } from 'child_process'
 import fs from 'fs-extra';
 import os from 'os';
 import path from 'path';
+import { getLanguage } from '../core/languages';
 
 const SERVER = path.resolve('src/server.ts');
 const NODE_ARGS = ['--import', 'tsx'];
+
+const nodeImage = getLanguage('javascript').image.name;
+const dockerIt = spawnSync('docker', ['image', 'inspect', nodeImage]).status === 0 ? it : it.skip;
 
 describe('MCP server over stdio', () => {
   let child: ChildProcessWithoutNullStreams;
@@ -21,7 +25,10 @@ describe('MCP server over stdio', () => {
   });
   const call = async (name: string, args: object) => {
     const { result } = await request('tools/call', { name, arguments: args });
-    return { isError: result.isError, body: JSON.parse(result.content[0].text) };
+    const text: string = result.content[0].text;
+    if (result.isError) return { isError: true, text };
+    expect(JSON.parse(text)).toEqual(result.structuredContent);
+    return { isError: false, body: result.structuredContent };
   };
 
   beforeAll(async () => {
@@ -59,7 +66,7 @@ describe('MCP server over stdio', () => {
     await fs.remove(workspace);
   });
 
-  it('runs tests, reports failures and records metrics', async () => {
+  dockerIt('runs tests, reports failures and records metrics', async () => {
     const { body: submission } = await call('submit_code', {
       files: [{ path: 'subtract.js', content: 'module.exports = (a, b) => a - b;', language: 'javascript' }]
     });
@@ -78,14 +85,33 @@ describe('MCP server over stdio', () => {
     const { body: results } = await call('get_results', { submissionId: submission.submissionId });
     expect(results.results).toHaveLength(2);
     expect(results.metrics.successRate).toBe(0.5);
-  });
+  }, 20000);
 
   it('reports tool failures as errors', async () => {
     expect(await call('submit_code', {
-      files: [{ path: '../../escaped.txt', content: 'x', language: 'text' }]
-    })).toMatchObject({ isError: true, body: { success: false, error: expect.stringContaining('must stay inside') } });
-    expect(await call('get_results', { submissionId: 'missing' })).toMatchObject({ isError: true });
-    expect((await request('tools/call', { name: 'nope', arguments: {} })).error.code).toBe(-32601);
+      files: [{ path: '../../escaped.txt', content: 'x' }]
+    })).toEqual({ isError: true, text: expect.stringContaining('must stay inside') });
+    expect(await call('get_results', { submissionId: 'missing' }))
+      .toEqual({ isError: true, text: expect.stringContaining('Submission not found') });
+  });
+
+  it.each([
+    ['submit_code', {}],
+    ['submit_code', { files: [{ path: 7, content: 'x' }] }],
+    ['run_tests', { submissionId: 'x', testCases: [] }],
+    ['run_tests', { submissionId: 'x', testCases: [{ name: 'a', testCode: '', language: 'python', timeout: -1 }] }],
+    ['validate_code', { code: 'x' }]
+  ])('rejects invalid arguments for %s', async (name, args) => {
+    expect(await call(name, args)).toEqual({ isError: true, text: expect.stringMatching(/invalid/i) });
+  });
+
+  it('describes the inputs and outputs of every tool', async () => {
+    const { result } = await request('tools/list');
+    expect(result.tools).toHaveLength(6);
+    for (const tool of result.tools) {
+      expect(tool.inputSchema.required.length).toBeGreaterThan(0);
+      expect(tool.outputSchema.type).toBe('object');
+    }
   });
 
   it('serves every prompt it lists', async () => {
@@ -111,14 +137,18 @@ describe('MCP server over stdio', () => {
     expect(strayLines).toEqual([]);
   });
 
-  it('refuses to start when a container sandbox is requested', () => {
-    const { status, stderr } = spawnSync(process.execPath, [...NODE_ARGS, SERVER], {
-      env: { ...process.env, MCP_ENABLE_DOCKER: 'true' },
+  it.each([
+    [['bogus'], {}, 'Unknown command: bogus'],
+    [['setup', 'cobol'], {}, 'Unsupported language: cobol'],
+    [[], { MCP_TIMEOUT: 'soon' }, 'MCP_TIMEOUT must be']
+  ])('exits with a clear message for %j %j', (args, env, message) => {
+    const { status, stderr } = spawnSync(process.execPath, [...NODE_ARGS, SERVER, ...args], {
+      env: { ...process.env, ...env },
       input: '',
       encoding: 'utf8',
       timeout: 15000
     });
     expect(status).toBe(1);
-    expect(stderr).toContain('not supported yet');
+    expect(stderr).toContain(message);
   }, 20000);
 });

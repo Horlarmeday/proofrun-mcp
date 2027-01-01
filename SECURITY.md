@@ -12,7 +12,7 @@ proofrun-mcp runs code that you or your AI assistant may not have reviewed. That
 
 - read files on your machine, other than the submitted files or the project being run
 - change anything on your machine, including the project folder
-- use the network, except while `run_project` installs dependencies
+- use the network, except while `run_project` installs dependencies, or during the build step when `allowBuildNetwork` is set
 - keep running after its time limit
 - affect another test or project run
 
@@ -22,7 +22,7 @@ A way around any of these is a vulnerability.
 
 These are accepted for now, and are not vulnerabilities:
 
-- **Install scripts are online.** While `run_project` installs dependencies, their scripts can reach the internet and your local network, and can read the copied project.
+- **Install scripts are online.** While `run_project` installs dependencies, their scripts can reach the internet and your local network, and can read the copied project. With `allowBuildNetwork`, which is off by default, the same applies to the project's build.
 - **Secrets are recognised by file name.** `.env` files, private keys and similar files are not copied. A secret inside an ordinary source file is.
 - **Containers share the host's kernel.** A kernel or Docker vulnerability could defeat the isolation. For hostile code, use a virtual machine.
 - **Disk usage is not limited** during a project run.

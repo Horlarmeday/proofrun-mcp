@@ -60,6 +60,8 @@ The server communicates over stdio only. Logs go to stderr.
 
 Give `run_project` the absolute path of a folder that contains `package.json`, `pyproject.toml`, `requirements.txt`, `setup.py`, `go.mod` or `Cargo.toml`. It copies the project into a container, installs the dependencies, and runs the commands the project defines. Your folder is never modified. For a repository with several projects, run each folder separately.
 
+Some builds download files, such as Next.js apps that use Google Fonts. These fail because the network is off, and the step's `note` says so. To allow it, set `allowBuildNetwork: true`. Tests still run offline.
+
 Long runs return `status: "running"` and a `runId`; call `get_project_run` until it finishes. Individual test results are available for Jest, Vitest, pytest, `go test` and `cargo test`. Other runners report only pass or fail.
 
 Projects run in the standard image for their language, so tests that need a database, a browser or another language's tools will fail.
@@ -81,7 +83,7 @@ The `verify_prd` prompt walks an assistant through these steps:
 
 The server checks that the cited tests exist and passed in a real run. **It cannot judge whether a test really covers a requirement.** Every result names its tests so that a person can, and `reusedTests` lists tests cited for more than one requirement.
 
-Requirements are read from list items, and from sentences containing must, should, will or shall, under Markdown headings. An ID depends on the requirement's text, so editing a requirement discards its old evidence.
+Requirements are read from list items, and from sentences containing must, should, will or shall. If the document has headings such as Requirements, User Stories, Features or Acceptance Criteria, only those sections are read. Sections such as Out of Scope and Background are always skipped. `ignoredSections` lists everything that was left out. An ID depends on the requirement's text, so editing a requirement discards its old evidence.
 
 ### Running snippets
 
@@ -119,14 +121,14 @@ Set these as environment variables in your MCP client's configuration.
 
 Submitted code only ever runs in a container that has:
 
-- no network access, except while `run_project` installs dependencies
+- no network access, except while `run_project` installs dependencies, or builds with `allowBuildNetwork`
 - no access to your files, except a read-only copy of what was submitted
 - a read-only system, no Linux capabilities and a non-root user
 - limits of 1 GB memory, 2 CPUs, 256 processes and the test's time limit
 
 `run_project` differs in these ways:
 
-- The network is on while dependencies install, and off for every later step. Install scripts run during that time and can reach the internet and your local network.
+- The network is on while dependencies install, and off for every later step. `allowBuildNetwork` also turns it on for the build step. Install scripts run during that time and can reach the internet and your local network.
 - Each step has 3 GB of memory and 10 minutes.
 - Files ignored by git are not copied. Files that look like secrets, such as `.env` and private keys, are not copied either, and are listed in `withheldFiles`. This goes by file name, so a secret inside an ordinary source file is copied.
 - Disk usage is not limited.

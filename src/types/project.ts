@@ -57,6 +57,7 @@ export interface PRDRequirement {
 export interface PRDDocument {
   title: string;
   requirements: PRDRequirement[];
+  ignoredSections: string[];
   metadata: {
     version?: string;
     author?: string;
@@ -88,6 +89,7 @@ export interface ProjectEvaluation {
   projectStructure: ProjectStructure;
   syntax: SyntaxReport;
   requirements: RequirementResult[];
+  ignoredSections: string[];
   requirementSummary: {
     total: number;
     verified: number;

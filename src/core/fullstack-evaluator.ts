@@ -27,9 +27,8 @@ export class FullStackEvaluator {
   ): Promise<ProjectEvaluation> {
     const projectStructure = this.analyzeStructure(files);
     const syntax = await checkProjectSyntax(files);
-    const requirements = prdContent
-      ? this.prdParser.parsePRD(prdContent).requirements.map(requirement => this.assess(requirement))
-      : [];
+    const prd = prdContent ? this.prdParser.parsePRD(prdContent) : undefined;
+    const requirements = (prd?.requirements ?? []).map(requirement => this.assess(requirement));
 
     this.logger.info('Project evaluation complete', {
       evaluationId,
@@ -42,6 +41,7 @@ export class FullStackEvaluator {
       projectStructure,
       syntax,
       requirements,
+      ignoredSections: prd?.ignoredSections ?? [],
       requirementSummary: summarizeRequirements(requirements),
       recommendations: this.recommend(projectStructure, syntax, requirements)
     };

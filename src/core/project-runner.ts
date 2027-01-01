@@ -15,6 +15,7 @@ const VOLUME_LIFETIME_MS = 2 * 60 * 60 * 1000;
 const PROJECT_MEMORY = '3g';
 const MAX_REPORT_BYTES = 64 * 1024 * 1024;
 const MAX_STEP_OUTPUT = 8000;
+const NETWORK_ERROR = /\b(EAI_AGAIN|ENOTFOUND|ENETUNREACH)\b|Temporary failure in name resolution|Could not resolve host|dial tcp: lookup/;
 const EXPIRY_LABEL = 'proofrun.expires';
 
 export interface StepResult {
@@ -24,6 +25,11 @@ export interface StepResult {
   exitCode?: number;
   durationMs: number;
   output: string;
+  note?: string;
+}
+
+export interface RunOptions {
+  allowBuildNetwork?: boolean;
 }
 
 export interface ProjectRun {
@@ -51,7 +57,7 @@ export class ProjectRunner {
 
   constructor(private sandbox: Sandbox, private logger: Logger) {}
 
-  async start(projectPath: string): Promise<string> {
+  async start(projectPath: string, options: RunOptions = {}): Promise<string> {
     if (!path.isAbsolute(projectPath)) {
       throw new Error(`The project path must be absolute: ${projectPath}`);
     }
@@ -74,7 +80,7 @@ export class ProjectRunner {
       steps: [],
       tests: null
     };
-    const done = this.execute(run, plan, files).then(
+    const done = this.execute(run, plan, files, options).then(
       () => { run.status = 'finished'; },
       error => {
         run.status = 'error';
@@ -107,7 +113,12 @@ export class ProjectRunner {
     return entry.run;
   }
 
-  private async execute(run: ProjectRun, plan: ProjectPlan, files: ProjectFiles): Promise<void> {
+  private async execute(
+    run: ProjectRun,
+    plan: ProjectPlan,
+    files: ProjectFiles,
+    options: RunOptions
+  ): Promise<void> {
     const volume = `proofrun-${run.runId}`;
     await this.removeExpiredVolumes();
     await this.requireDocker(['volume', 'create', '--label', `${EXPIRY_LABEL}=${Date.now() + VOLUME_LIFETIME_MS}`, volume]);
@@ -121,8 +132,9 @@ export class ProjectRunner {
           run.steps.push({ name: step.name, command, status: 'skipped', durationMs: 0, output: 'Skipped because install failed' });
           continue;
         }
+        const network = step.name === 'install' || (step.name === 'build' && options.allowBuildNetwork === true);
         const outcome = await this.runStep(volume, plan, step.command, {
-          network: step.name === 'install',
+          network,
           runTimeout: STEP_TIMEOUT_MS
         });
         const result: StepResult = {
@@ -133,6 +145,11 @@ export class ProjectRunner {
           durationMs: outcome.executionTime,
           output: lastPart([outcome.stdout, outcome.stderr].filter(text => text.trim()).join('\n'))
         };
+        if (!network && result.status === 'failed' && NETWORK_ERROR.test(`${outcome.stdout}\n${outcome.stderr}`)) {
+          result.note = step.name === 'build'
+            ? 'This step tried to use the network, which is off. If the user agrees, run again with allowBuildNetwork set to true.'
+            : 'This step tried to use the network, which is always off for it.';
+        }
         run.steps.push(result);
         if (step.name === 'install') installed = result.status === 'passed';
         if (step.name === 'test') await this.attachReport(run, result, volume, plan);

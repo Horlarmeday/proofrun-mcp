@@ -7,9 +7,14 @@ Notable changes are listed here. The format follows [Keep a Changelog](https://k
 ### Added
 
 - `run_project` and `get_project_run`: run a local Node.js, Python, Go or Rust project in a sandbox
+- `allowBuildNetwork` option for builds that download files, and a note on steps that failed because the network was off
 - `verify_requirements` and the `verify_prd` prompt: check PRD requirements against tests that ran
 - A Docker sandbox for all executed code, and `proofrun-mcp setup` to install its images
 - Validated tool inputs and structured outputs
+
+### Fixed
+
+- PRD reading: wrapped text is joined, and out-of-scope, background and design sections are no longer read as requirements
 
 ### Changed
 

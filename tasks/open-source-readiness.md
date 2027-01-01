@@ -97,7 +97,7 @@ Complexity: S = small, M = medium, L = large.
 - New tools `run_project` and `get_project_run`
 
 ### Decisions
-- Network access during install only (approved by the owner)
+- Network access during install only, plus an optional build step setting that is off by default (both approved by the owner)
 - Tool calls return within 45 seconds with a run ID, because many clients time out after 60
 - Temporary volumes carry an expiry time, and the next run removes any left behind by a crash
 

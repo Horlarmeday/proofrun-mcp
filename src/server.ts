@@ -121,11 +121,12 @@ function createServer(): McpServer {
   }, async ({ code, language }) => structured(await evaluator.validateCode(code, language)));
 
   server.registerTool('run_project', {
-    description: 'Install a local Node.js, Python, Go or Rust project in a container, then run its own build, lint, typecheck and test commands. The network is available only while dependencies install. The project folder is never modified. If the result says running, call get_project_run.',
+    description: 'Install a local Node.js, Python, Go or Rust project in a container, then run its own build, lint, typecheck and test commands. The network is available only while dependencies install, unless allowBuildNetwork is set. The project folder is never modified. If the result says running, call get_project_run.',
     inputSchema: schemas.runProject.input,
     outputSchema: schemas.runProject.output,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
-  }, async ({ path }) => describeRun(await projectRunner.wait(await projectRunner.start(path), MAX_WAIT_MS)));
+  }, async ({ path, allowBuildNetwork }) =>
+    describeRun(await projectRunner.wait(await projectRunner.start(path, { allowBuildNetwork }), MAX_WAIT_MS)));
 
   server.registerTool('get_project_run', {
     description: 'Get the progress or result of run_project. Waits up to 45 seconds for it to finish.',
@@ -140,13 +141,13 @@ function createServer(): McpServer {
     outputSchema: schemas.verifyRequirements.output,
     annotations: READ_ONLY
   }, async ({ prd, runIds, evidence }) => {
-    const { requirements } = prdParser.parsePRD(prd);
+    const { requirements, ignoredSections } = prdParser.parsePRD(prd);
     if (requirements.length === 0) {
       throw new Error('No requirements were found. Write them as list items, or as sentences with must, should, will or shall, under a Markdown heading.');
     }
     const runs = Array.from(new Set(runIds), runId => projectRunner.get(runId));
     const report = verifyRequirements(requirements, evidence ?? [], runs);
-    return structured({ ...report, requirementSummary: summarizeRequirements(report.requirements) });
+    return structured({ ...report, ignoredSections, requirementSummary: summarizeRequirements(report.requirements) });
   });
 
   server.registerTool('evaluate_fullstack_project', {

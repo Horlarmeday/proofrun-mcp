@@ -41,6 +41,9 @@ const requirements = z.array(z.object({
   }))
 }));
 
+const ignoredSections = z.array(z.string())
+  .describe('PRD sections that were not read as requirements. Check that nothing important is listed here');
+
 const requirementSummary = z.object({
   total: z.number(),
   verified: z.number(),
@@ -110,6 +113,7 @@ export const evaluateProject = {
       unchecked: z.array(z.string())
     }),
     requirements,
+    ignoredSections,
     requirementSummary,
     recommendations: z.array(z.string())
   }
@@ -128,7 +132,8 @@ const projectRunOutput = {
     status: z.enum(['passed', 'failed', 'timeout', 'out_of_memory', 'skipped']),
     exitCode: z.number().optional(),
     durationMs: z.number(),
-    output: z.string()
+    output: z.string(),
+    note: z.string().optional()
   })),
   tests: z.object({
     total: z.number(),
@@ -149,7 +154,11 @@ const projectRunOutput = {
 };
 
 export const runProject = {
-  input: { path: z.string().min(1).describe('Absolute path of the project folder') },
+  input: {
+    path: z.string().min(1).describe('Absolute path of the project folder'),
+    allowBuildNetwork: z.boolean().optional()
+      .describe('Keep the network on during the build step, for builds that download files. Off by default. Ask the user first')
+  },
   output: projectRunOutput
 };
 
@@ -175,6 +184,7 @@ export const verifyRequirements = {
   },
   output: {
     requirements,
+    ignoredSections,
     requirementSummary,
     reusedTests: z.array(z.object({
       name: z.string(),

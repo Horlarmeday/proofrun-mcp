@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Use [GitHub's private reporting form](https://github.com/Horlarmeday/test-suite/security/advisories/new) and include the steps to reproduce the problem and what an attacker could do with it.
+Please do not open a public issue. Use [GitHub's private reporting form](https://github.com/Horlarmeday/proofrun-mcp/security/advisories/new) and include the steps to reproduce the problem and what an attacker could do with it.
 
 Until the first release, only the latest commit on `main` is supported.
 

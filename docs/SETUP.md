@@ -5,8 +5,8 @@
 You need Node.js 20 or later, and Docker running.
 
 ```bash
-git clone https://github.com/Horlarmeday/test-suite.git
-cd test-suite
+git clone https://github.com/Horlarmeday/proofrun-mcp.git
+cd proofrun-mcp
 npm install
 npm run build
 node dist/server.js setup javascript python
@@ -21,7 +21,7 @@ Use the absolute path to `dist/server.js` in every case, then restart the client
 **Claude Code**
 
 ```bash
-claude mcp add proofrun -- node /absolute/path/to/test-suite/dist/server.js
+claude mcp add proofrun -- node /absolute/path/to/proofrun-mcp/dist/server.js
 ```
 
 **Claude Desktop** and **Cursor**
@@ -42,7 +42,7 @@ Create `.vscode/mcp.json` in your project:
     "proofrun": {
       "type": "stdio",
       "command": "node",
-      "args": ["/absolute/path/to/test-suite/dist/server.js"]
+      "args": ["/absolute/path/to/proofrun-mcp/dist/server.js"]
     }
   }
 }

@@ -44,7 +44,7 @@ Complexity: S = small, M = medium, L = large.
 - [x] (S) LICENSE, SECURITY.md with a threat model, CONTRIBUTING.md, CODE_OF_CONDUCT.md, CHANGELOG.md
 - [x] (S) package.json: name, author, repository, `bin`, `files`; commit to one package manager
 - [x] (M) CI on Linux and macOS across Node 20, 22 and 24: lint, typecheck, test, build, audit
-- [ ] (M) Confirm the first CI run on GitHub
+- [x] (M) Confirm the first CI run on GitHub
 - [ ] (M) Windows support and CI
 - [x] (M) End-to-end tests over stdio (raw protocol in the suite; the official client was used by hand)
 - [ ] (M) Fixture projects with known defects. Accept: broken fixtures score badly and good ones score well
@@ -52,7 +52,7 @@ Complexity: S = small, M = medium, L = large.
 - [x] (M) Correct README, setup docs and examples; delete the two summary documents whose claims were wrong (done in Phase 1)
 - [x] (S) Issue and PR templates
 - [ ] (S) Labelled starter issues and a demo recording
-- [ ] (S) Turn on private vulnerability reporting in the GitHub settings, which SECURITY.md relies on
+- [x] (S) Turn on private vulnerability reporting in the GitHub settings, which SECURITY.md relies on
 - [ ] (M) Automated releases to npm with provenance, and a listing in the MCP registry
 
 ## Review: open-source project files

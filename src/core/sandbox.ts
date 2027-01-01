@@ -10,7 +10,8 @@ const DOCKER_TIMEOUT_MS = 15000;
 const STARTUP_ALLOWANCE_MS = 30000;
 const UNPRIVILEGED_ID = 65534;
 
-export type SandboxStatus = 'exit' | 'compile_failed' | 'timeout' | 'out_of_memory' | 'killed';
+export type SandboxPhase = 'compile' | 'run';
+export type SandboxStatus = 'exit' | 'timeout' | 'out_of_memory' | 'killed';
 
 export interface SandboxJob {
   image: ContainerImage;
@@ -31,6 +32,7 @@ export interface SandboxJob {
 }
 
 export interface SandboxOutcome {
+  phase: SandboxPhase;
   status: SandboxStatus;
   exitCode: number;
   stdout: string;
@@ -45,10 +47,10 @@ const limited = (command: string[], timeoutMs: number) =>
 function buildScript(job: SandboxJob, marker: string): string {
   return `
 now() { read -r up _ </proc/uptime; echo "\${up%.*}\${up#*.}"; }
-finish() { printf '\\n%s:%s:%s\\n' '${marker}' "$1" "$(( ($(now) - started) * 10 ))" >&2; exit "$2"; }
+finish() { printf '\\n%s:%s:%s:%s\\n' '${marker}' "$phase" "$1" "$(( ($(now) - started) * 10 ))" >&2; exit "$2"; }
 killed() {
   if grep -qs '^oom_kill [1-9]' /sys/fs/cgroup/memory.events; then finish out_of_memory 137; fi
-  if [ "$(( ($(now) - started) * 10 ))" -ge ${job.runTimeout} ]; then finish timeout 137; fi
+  if [ "$(( ($(now) - started) * 10 ))" -ge "$limit" ]; then finish timeout 137; fi
   finish killed 137
 }
 set -e
@@ -56,7 +58,15 @@ ${job.sourceDir && !job.volume ? 'cp -R /src/. .' : ''}
 ${job.fileName ? `cat >${quote(job.fileName)}` : ''}
 started=$(now)
 set +e
-${job.compile ? `${limited(job.compile, job.compileTimeout)} || finish compile_failed 1\nstarted=$(now)` : ''}
+${job.compile ? `phase=compile
+limit=${job.compileTimeout}
+${limited(job.compile, job.compileTimeout)}
+code=$?
+if [ "$code" -eq 137 ]; then killed; fi
+if [ "$code" -ne 0 ]; then finish exit "$code"; fi
+started=$(now)` : ''}
+phase=run
+limit=${job.runTimeout}
 ${limited(job.run, job.runTimeout)}
 code=$?
 if [ "$code" -eq 137 ]; then killed; fi
@@ -127,8 +137,9 @@ export class Sandbox {
         ? 'The container did not finish in time and was removed'
         : `The container could not run: ${outcome.stderr.trim() || `exit code ${outcome.exitCode}`}`);
     }
-    const [status, elapsed] = outcome.stderr.slice(markerStart + marker.length + 2).split('\n', 1)[0].split(':');
+    const [phase, status, elapsed] = outcome.stderr.slice(markerStart + marker.length + 2).split('\n', 1)[0].split(':');
     return {
+      phase: phase as SandboxPhase,
       status: status as SandboxStatus,
       exitCode: outcome.exitCode ?? 1,
       stdout: outcome.stdout,

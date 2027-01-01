@@ -85,7 +85,7 @@ export class CodeEvaluator {
         runTimeout: timeout,
         sourceDir
       });
-      const success = outcome.status === 'exit' && outcome.exitCode === 0;
+      const success = outcome.phase === 'run' && outcome.status === 'exit' && outcome.exitCode === 0;
 
       return {
         ...identity,
@@ -110,8 +110,14 @@ export class CodeEvaluator {
   }
 
   private describeFailure(outcome: SandboxOutcome, timeout: number): string {
+    if (outcome.phase === 'compile') {
+      switch (outcome.status) {
+        case 'timeout': return `Compilation timed out after ${this.config.executionTimeout}ms. Set MCP_TIMEOUT to allow more time.`;
+        case 'out_of_memory': return 'Compilation stopped: the memory limit was exceeded';
+        default: return `Compilation failed: ${outcome.stderr || outcome.status}`;
+      }
+    }
     switch (outcome.status) {
-      case 'compile_failed': return `Compilation failed: ${outcome.stderr || 'no compiler output'}`;
       case 'timeout': return `Timed out after ${timeout}ms`;
       case 'out_of_memory': return 'Stopped: the memory limit was exceeded';
       case 'killed': return 'The process was killed';

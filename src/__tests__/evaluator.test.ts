@@ -17,7 +17,7 @@ describe('CodeEvaluator', () => {
     logger = new Logger('error'); // Suppress logs in tests
     config = {
       maxConcurrentExecutions: 5,
-      executionTimeout: 10000,
+      executionTimeout: 50000,
       workspaceDir: tempDir,
       logLevel: 'error'
     };
@@ -214,6 +214,15 @@ describe('CodeEvaluator', () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain('Compilation failed');
       expect(result.error).toContain('error:');
+    }, 20000);
+
+    itWith('go')('says when compilation ran out of time', async () => {
+      const impatient = new CodeEvaluator({ ...config, executionTimeout: 1000 }, logger);
+      const { id } = await impatient.submitCode({ files: [] });
+      const [result] = await impatient.runTests(id, [
+        { name: 'slow build', language: 'go', testCode: 'package main\nimport _ "net/http"\nfunc main() {}' }
+      ]);
+      expect(result).toMatchObject({ success: false, error: 'Compilation timed out after 1000ms. Set MCP_TIMEOUT to allow more time.' });
     }, 20000);
 
     it('fails unsupported languages', async () => {

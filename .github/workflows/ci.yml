@@ -54,7 +54,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node dist/server.js setup
-      - run: npm test
+      - run: npm test -- --verbose
         env:
           PROOFRUN_REQUIRE_IMAGES: '1'
 

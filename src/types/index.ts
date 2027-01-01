@@ -24,15 +24,18 @@ export interface TestCase {
   timeout?: number;
 }
 
+export type TestCaseInput = Omit<TestCase, 'id'> & { id?: string };
+
 export interface ExecutionResult {
   id: string;
   submissionId: string;
   testCaseId?: string;
+  testName?: string;
   success: boolean;
   output: string;
   error?: string;
+  stderr?: string;
   executionTime: number;
-  memoryUsage?: number;
   exitCode?: number;
   timestamp: Date;
 }
@@ -41,14 +44,8 @@ export interface PerformanceMetrics {
   submissionId: string;
   totalExecutionTime: number;
   averageExecutionTime: number;
-  memoryPeak: number;
   successRate: number;
   testResults: ExecutionResult[];
-  codeQuality?: {
-    complexity: number;
-    maintainability: number;
-    coverage?: number;
-  };
 }
 
 export interface MCPTool {
@@ -75,13 +72,10 @@ export interface MCPPrompt {
 }
 
 export interface ServerConfig {
-  port: number;
-  host: string;
   maxConcurrentExecutions: number;
   executionTimeout: number;
   workspaceDir: string;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
-  enableDocker: boolean;
 }
 
 // Re-export project types for backward compatibility

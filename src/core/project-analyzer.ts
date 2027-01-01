@@ -24,13 +24,13 @@ export class ProjectAnalyzer {
     const backendDir = this.detectBackendDirectory(directories, files);
 
     // Analyze frontend
-    if (frontendDir) {
-      structure.frontend = this.analyzeFrontend(frontendDir, files);
+    if (frontendDir !== null) {
+      structure.frontend = this.analyzeFrontend(frontendDir, this.filesIn(frontendDir, files, backendDir));
     }
 
     // Analyze backend
-    if (backendDir) {
-      structure.backend = this.analyzeBackend(backendDir, files);
+    if (backendDir !== null) {
+      structure.backend = this.analyzeBackend(backendDir, this.filesIn(backendDir, files, frontendDir));
     }
 
     // Analyze database
@@ -61,6 +61,11 @@ export class ProjectAnalyzer {
     });
 
     return structure;
+  }
+
+  private filesIn(directory: string, files: ProjectFile[], otherDirectory: string | null): ProjectFile[] {
+    if (directory !== '') return files.filter(f => f.path.startsWith(directory + '/'));
+    return otherDirectory ? files.filter(f => !f.path.startsWith(otherDirectory + '/')) : files;
   }
 
   private extractDirectories(files: ProjectFile[]): string[] {
@@ -215,7 +220,8 @@ export class ProjectAnalyzer {
       const content = file.content.toLowerCase();
 
       // Server files
-      if (['server.js', 'server.ts', 'app.js', 'app.ts', 'main.py', 'wsgi.py', 'main.go'].includes(fileName)) {
+      if (['server.js', 'server.ts', 'app.js', 'app.ts', 'main.py', 'wsgi.py', 'main.go'].includes(fileName) ||
+          /(?:require\(|from )['"](?:express|fastify|koa|@nestjs\/core)['"]/.test(content)) {
         indicators.serverFile = true;
       }
 
@@ -267,12 +273,7 @@ export class ProjectAnalyzer {
     return indicatorCount >= 2;
   }
 
-  private analyzeFrontend(directory: string, files: ProjectFile[]) {
-    const frontendFiles = files.filter(f =>
-      directory === '' ? !f.path.includes('/') || f.path.startsWith('./')
-                      : f.path.startsWith(directory + '/')
-    );
-
+  private analyzeFrontend(directory: string, frontendFiles: ProjectFile[]) {
     const framework = this.detectFrontendFramework(frontendFiles);
     let packageJson;
 
@@ -293,12 +294,7 @@ export class ProjectAnalyzer {
     };
   }
 
-  private analyzeBackend(directory: string, files: ProjectFile[]) {
-    const backendFiles = files.filter(f =>
-      directory === '' ? !f.path.includes('/') || f.path.startsWith('./')
-                      : f.path.startsWith(directory + '/')
-    );
-
+  private analyzeBackend(directory: string, backendFiles: ProjectFile[]) {
     const framework = this.detectBackendFramework(backendFiles);
     let packageJson;
 

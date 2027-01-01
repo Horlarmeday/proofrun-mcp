@@ -218,6 +218,20 @@ describe('ProjectAnalyzer', () => {
       expect(structure.docs.some(f => f.path === 'README.md')).toBe(true);
     });
 
+    it('includes nested files when the project is in the root directory', () => {
+      const structure = analyzer.analyzeProjectStructure([
+        { path: 'package.json', content: '{"dependencies": {"react": "^18.0.0"}}', language: 'json' },
+        { path: 'src/App.jsx', content: 'export default () => null;', language: 'javascript' },
+        { path: 'server/package.json', content: '{"dependencies": {"express": "^4.18.0"}}', language: 'json' },
+        { path: 'server/index.js', content: 'const express = require("express");', language: 'javascript' }
+      ]);
+
+      expect(structure.frontend?.directory).toBe('');
+      expect(structure.frontend?.files.map(f => f.path)).toEqual(['package.json', 'src/App.jsx']);
+      expect(structure.backend?.directory).toBe('server');
+      expect(structure.isFullStack).toBe(true);
+    });
+
     it('should handle empty file list gracefully', () => {
       const structure = analyzer.analyzeProjectStructure([]);
 

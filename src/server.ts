@@ -1,537 +1,233 @@
 #!/usr/bin/env node
 
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { randomUUID } from 'crypto';
+import { createRequire } from 'module';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import {
-  CallToolRequestSchema,
-  ErrorCode,
-  ListResourcesRequestSchema,
-  ListToolsRequestSchema,
-  McpError,
-  ReadResourceRequestSchema,
-  GetPromptRequestSchema,
-  ListPromptsRequestSchema
-} from '@modelcontextprotocol/sdk/types.js';
+import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { loadConfig } from './config/server.js';
-import { Logger } from './utils/logger.js';
 import { CodeEvaluator } from './core/evaluator.js';
-import { TestManager } from './core/test-manager.js';
-import { MetricsCollector } from './core/metrics.js';
 import { FullStackEvaluator } from './core/fullstack-evaluator.js';
+import { MetricsCollector } from './core/metrics.js';
+import { PRDParser } from './core/prd-parser.js';
+import { ProjectRun, ProjectRunner, runSucceeded } from './core/project-runner.js';
+import { summarizeRequirements, verifyRequirements } from './core/requirement-verifier.js';
+import { Sandbox } from './core/sandbox.js';
+import { registerPrompts } from './prompts.js';
+import * as schemas from './schemas.js';
+import { setup } from './setup.js';
+import { ProjectFile } from './types/index.js';
+import { Logger } from './utils/logger.js';
 
-class MCPTestSuiteServer {
-  private server: Server;
-  private config = loadConfig();
-  private logger = new Logger(this.config.logLevel);
-  private evaluator = new CodeEvaluator(this.config, this.logger);
-  private testManager = new TestManager(this.logger);
-  private metricsCollector = new MetricsCollector();
-  private fullStackEvaluator = new FullStackEvaluator(this.config, this.logger);
+const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
+const MAX_WAIT_MS = 45000;
+const MAX_FAILURES = 25;
+const MAX_FAILURE_LENGTH = 1500;
+const READ_ONLY = { readOnlyHint: true, openWorldHint: false };
 
-  constructor() {
-    this.server = new Server(
-      {
-        name: 'test-suite',
-        version: '1.0.0'
-      },
-      {
-        capabilities: {
-          tools: {},
-          resources: {},
-          prompts: {}
-        }
-      }
-    );
-
-    this.setupHandlers();
-    this.logger.info('MCP Test Suite Server initialized');
-  }
-
-  private setupHandlers(): void {
-    // List available tools
-    this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: [
-        {
-          name: 'submit_code',
-          description: 'Submit code for evaluation and testing',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              files: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    path: { type: 'string' },
-                    content: { type: 'string' },
-                    language: { type: 'string' }
-                  },
-                  required: ['path', 'content', 'language']
-                }
-              },
-              metadata: {
-                type: 'object',
-                properties: {
-                  description: { type: 'string' },
-                  requirements: { type: 'string' },
-                  testFramework: { type: 'string' }
-                }
-              }
-            },
-            required: ['files']
-          }
-        },
-        {
-          name: 'run_tests',
-          description: 'Execute tests for submitted code',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              submissionId: { type: 'string' },
-              testCases: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    name: { type: 'string' },
-                    testCode: { type: 'string' },
-                    language: { type: 'string' },
-                    timeout: { type: 'number' }
-                  },
-                  required: ['name', 'testCode', 'language']
-                }
-              }
-            },
-            required: ['submissionId']
-          }
-        },
-        {
-          name: 'get_results',
-          description: 'Get execution results and metrics',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              submissionId: { type: 'string' }
-            },
-            required: ['submissionId']
-          }
-        },
-        {
-          name: 'validate_code',
-          description: 'Validate code syntax and structure',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              code: { type: 'string' },
-              language: { type: 'string' }
-            },
-            required: ['code', 'language']
-          }
-        },
-        {
-          name: 'evaluate_fullstack_project',
-          description: 'Evaluate full-stack project with PRD compliance checking',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              files: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    path: { type: 'string' },
-                    content: { type: 'string' },
-                    language: { type: 'string' }
-                  },
-                  required: ['path', 'content', 'language']
-                }
-              },
-              prd: { type: 'string', description: 'Product Requirements Document content' },
-              metadata: {
-                type: 'object',
-                properties: {
-                  description: { type: 'string' },
-                  projectType: { type: 'string' },
-                  expectedStructure: { type: 'string' }
-                }
-              }
-            },
-            required: ['files']
-          }
-        },
-        {
-          name: 'analyze_project_structure',
-          description: 'Analyze project structure and detect frameworks',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              files: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    path: { type: 'string' },
-                    content: { type: 'string' },
-                    language: { type: 'string' }
-                  },
-                  required: ['path', 'content', 'language']
-                }
-              }
-            },
-            required: ['files']
-          }
-        }
-      ]
-    }));
-
-    // List available resources
-    this.server.setRequestHandler(ListResourcesRequestSchema, async () => ({
-      resources: [
-        {
-          uri: 'code://submissions',
-          name: 'Code Submissions',
-          description: 'List of all code submissions',
-          mimeType: 'application/json'
-        },
-        {
-          uri: 'code://results',
-          name: 'Test Results',
-          description: 'Test execution results and logs',
-          mimeType: 'application/json'
-        },
-        {
-          uri: 'code://metrics',
-          name: 'Performance Metrics',
-          description: 'Performance and quality metrics',
-          mimeType: 'application/json'
-        }
-      ]
-    }));
-
-    // List available prompts
-    this.server.setRequestHandler(ListPromptsRequestSchema, async () => ({
-      prompts: [
-        {
-          name: 'generate_tests',
-          description: 'Generate test cases based on code requirements',
-          arguments: [
-            {
-              name: 'code',
-              description: 'The code to generate tests for',
-              required: true
-            },
-            {
-              name: 'requirements',
-              description: 'Requirements or specifications',
-              required: false
-            }
-          ]
-        },
-        {
-          name: 'code_review',
-          description: 'Generate code review comments and suggestions',
-          arguments: [
-            {
-              name: 'code',
-              description: 'The code to review',
-              required: true
-            }
-          ]
-        }
-      ]
-    }));
-
-    // Handle tool calls
-    this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
-      const { name, arguments: args } = request.params;
-
-      try {
-        switch (name) {
-          case 'submit_code':
-            return await this.handleSubmitCode(args);
-          case 'run_tests':
-            return await this.handleRunTests(args);
-          case 'get_results':
-            return await this.handleGetResults(args);
-          case 'validate_code':
-            return await this.handleValidateCode(args);
-          case 'evaluate_fullstack_project':
-            return await this.handleEvaluateFullStackProject(args);
-          case 'analyze_project_structure':
-            return await this.handleAnalyzeProjectStructure(args);
-          default:
-            throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${name}`);
-        }
-      } catch (error) {
-        this.logger.error(`Tool execution error: ${name}`, error);
-        throw new McpError(
-          ErrorCode.InternalError,
-          `Tool execution failed: ${error instanceof Error ? error.message : 'Unknown error'}`
-        );
-      }
-    });
-
-    // Handle resource reads
-    this.server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
-      const { uri } = request.params;
-
-      try {
-        switch (uri) {
-          case 'code://submissions':
-            return {
-              contents: [
-                {
-                  uri,
-                  mimeType: 'application/json',
-                  text: JSON.stringify(this.evaluator.getSubmissions(), null, 2)
-                }
-              ]
-            };
-          case 'code://results':
-            return {
-              contents: [
-                {
-                  uri,
-                  mimeType: 'application/json',
-                  text: JSON.stringify(this.evaluator.getAllResults(), null, 2)
-                }
-              ]
-            };
-          case 'code://metrics':
-            return {
-              contents: [
-                {
-                  uri,
-                  mimeType: 'application/json',
-                  text: JSON.stringify(this.metricsCollector.getAllMetrics(), null, 2)
-                }
-              ]
-            };
-          default:
-            throw new McpError(ErrorCode.InvalidRequest, `Unknown resource: ${uri}`);
-        }
-      } catch (error) {
-        this.logger.error(`Resource read error: ${uri}`, error);
-        throw new McpError(ErrorCode.InternalError, 'Failed to read resource');
-      }
-    });
-  }
-
-  private async handleSubmitCode(args: any): Promise<any> {
-    this.logger.info('Handling code submission', { fileCount: args.files?.length });
-    const result = await this.evaluator.submitCode(args);
-    return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({
-            success: true,
-            submissionId: result.id,
-            message: 'Code submitted successfully',
-            files: result.files.length
-          }, null, 2)
-        }
-      ]
-    };
-  }
-
-  private async handleRunTests(args: any): Promise<any> {
-    this.logger.info('Handling test execution', { submissionId: args.submissionId });
-    const results = await this.evaluator.runTests(args.submissionId, args.testCases || []);
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({
-            success: true,
-            results,
-            summary: {
-              total: results.length,
-              passed: results.filter(r => r.success).length,
-              failed: results.filter(r => !r.success).length
-            }
-          }, null, 2)
-        }
-      ]
-    };
-  }
-
-  private async handleGetResults(args: any): Promise<any> {
-    this.logger.info('Handling results request', { submissionId: args.submissionId });
-    const results = this.evaluator.getResults(args.submissionId);
-    const metrics = this.metricsCollector.getMetrics(args.submissionId);
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({
-            success: true,
-            results,
-            metrics
-          }, null, 2)
-        }
-      ]
-    };
-  }
-
-  private async handleValidateCode(args: any): Promise<any> {
-    this.logger.info('Handling code validation', { language: args.language });
-    const validation = await this.evaluator.validateCode(args.code, args.language);
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({
-            success: true,
-            validation
-          }, null, 2)
-        }
-      ]
-    };
-  }
-
-  private async handleEvaluateFullStackProject(args: any): Promise<any> {
-    this.logger.info('Handling full-stack project evaluation', {
-      fileCount: args.files?.length,
-      hasPRD: !!args.prd
-    });
-
-    try {
-      const result = await this.fullStackEvaluator.evaluateFullStackProject(
-        'fullstack-' + Date.now(),
-        args.files,
-        args.prd
-      );
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              success: true,
-              submissionId: result.submissionId,
-              projectStructure: {
-                isFullStack: result.projectStructure.isFullStack,
-                frontend: result.projectStructure.frontend?.framework.name || 'none',
-                backend: result.projectStructure.backend?.framework.name || 'none',
-                database: result.projectStructure.database?.name || 'none'
-              },
-              prdCompliance: result.prdCompliance,
-              testSummary: {
-                frontend: {
-                  total: result.testResults.frontend.length,
-                  passed: result.testResults.frontend.filter(r => r.success).length
-                },
-                backend: {
-                  total: result.testResults.backend.length,
-                  passed: result.testResults.backend.filter(r => r.success).length
-                },
-                integration: {
-                  total: result.testResults.integration.length,
-                  passed: result.testResults.integration.filter(r => r.success).length
-                }
-              },
-              recommendations: result.recommendations.slice(0, 5), // Limit recommendations
-              issues: result.issues.slice(0, 10) // Limit issues
-            }, null, 2)
-          }
-        ]
-      };
-    } catch (error) {
-      this.logger.error('Full-stack evaluation failed', error);
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              success: false,
-              error: error instanceof Error ? error.message : 'Unknown error',
-              message: 'Full-stack project evaluation failed'
-            }, null, 2)
-          }
-        ]
-      };
-    }
-  }
-
-  private async handleAnalyzeProjectStructure(args: any): Promise<any> {
-    this.logger.info('Handling project structure analysis', { fileCount: args.files?.length });
-
-    try {
-      const projectAnalyzer = this.fullStackEvaluator['projectAnalyzer'];
-      const structure = projectAnalyzer.analyzeProjectStructure(args.files);
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              success: true,
-              structure: {
-                isFullStack: structure.isFullStack,
-                frontend: structure.frontend ? {
-                  directory: structure.frontend.directory,
-                  framework: structure.frontend.framework.name,
-                  buildTool: structure.frontend.framework.buildTool,
-                  fileCount: structure.frontend.files.length
-                } : null,
-                backend: structure.backend ? {
-                  directory: structure.backend.directory,
-                  framework: structure.backend.framework.name,
-                  language: structure.backend.framework.language,
-                  fileCount: structure.backend.files.length
-                } : null,
-                database: structure.database ? {
-                  type: structure.database.name,
-                  orm: structure.database.orm
-                } : null,
-                summary: {
-                  totalFiles: args.files.length,
-                  configFiles: structure.config.length,
-                  testFiles: structure.tests.length,
-                  docFiles: structure.docs.length
-                }
-              }
-            }, null, 2)
-          }
-        ]
-      };
-    } catch (error) {
-      this.logger.error('Project structure analysis failed', error);
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              success: false,
-              error: error instanceof Error ? error.message : 'Unknown error',
-              message: 'Project structure analysis failed'
-            }, null, 2)
-          }
-        ]
-      };
-    }
-  }
-
-  async start(): Promise<void> {
-    const transport = new StdioServerTransport();
-    await this.server.connect(transport);
-    this.logger.info(`MCP Test Suite Server started on ${this.config.host}:${this.config.port}`);
-  }
+function structured(payload: object): CallToolResult {
+  const text = JSON.stringify(payload, null, 2);
+  return { content: [{ type: 'text', text }], structuredContent: JSON.parse(text) };
 }
 
-// Start the server
-async function main(): Promise<void> {
-  const server = new MCPTestSuiteServer();
-  await server.start();
-}
-
-if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch((error) => {
-    console.error('Failed to start server:', error);
-    process.exit(1);
+function describeRun(run: ProjectRun, includeTests = false): CallToolResult {
+  const { runId, status, error, ecosystem, withheldFiles, steps, tests } = run;
+  const count = (wanted: string) => tests?.filter(test => test.status === wanted).length ?? 0;
+  return structured({
+    runId,
+    status,
+    error,
+    ecosystem,
+    success: status === 'running' ? null : runSucceeded(run),
+    withheldFiles,
+    steps,
+    tests: tests && {
+      total: tests.length,
+      passed: count('passed'),
+      failed: count('failed'),
+      skipped: count('skipped'),
+      failures: tests
+        .filter(test => test.status === 'failed')
+        .slice(0, MAX_FAILURES)
+        .map(({ name, file, message }) => ({ name, file, message: message?.slice(0, MAX_FAILURE_LENGTH) })),
+      ...(includeTests ? { all: tests.map(({ name, file, status }) => ({ name, file, status })) } : {})
+    }
   });
 }
+
+const withLanguage = (files: Array<{ path: string; content: string; language?: string }>): ProjectFile[] =>
+  files.map(file => ({ ...file, language: file.language ?? 'unknown' }));
+
+function createServer(): McpServer {
+  const config = loadConfig();
+  const logger = new Logger(config.logLevel);
+  const sandbox = new Sandbox(config.maxConcurrentExecutions);
+  const evaluator = new CodeEvaluator(config, logger, sandbox);
+  const projectRunner = new ProjectRunner(sandbox, logger);
+  const prdParser = new PRDParser(logger);
+  const projectEvaluator = new FullStackEvaluator(logger);
+  const metricsCollector = new MetricsCollector();
+  const server = new McpServer({ name: 'proofrun-mcp', version });
+
+  server.registerTool('submit_code', {
+    description: 'Save code files to a workspace so that run_tests can use them',
+    inputSchema: schemas.submitCode.input,
+    outputSchema: schemas.submitCode.output,
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+  }, async ({ files, metadata }) => {
+    const submission = await evaluator.submitCode({ files: withLanguage(files), metadata });
+    return structured({ submissionId: submission.id, files: submission.files.length });
+  });
+
+  server.registerTool('run_tests', {
+    description: 'Run test programs against submitted code. Each test runs in its own container with no network access and a fresh copy of the files. A test passes when it exits with code 0, so use node:assert rather than console.assert in JavaScript.',
+    inputSchema: schemas.runTests.input,
+    outputSchema: schemas.runTests.output,
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+  }, async ({ submissionId, testCases }) => {
+    const results = await evaluator.runTests(submissionId, testCases);
+    metricsCollector.collectMetrics(submissionId, evaluator.getResults(submissionId));
+    const passed = results.filter(result => result.success).length;
+    return structured({
+      success: passed === results.length,
+      results,
+      summary: { total: results.length, passed, failed: results.length - passed }
+    });
+  });
+
+  server.registerTool('get_results', {
+    description: 'Get every test result and the timings recorded for a submission',
+    inputSchema: schemas.getResults.input,
+    outputSchema: schemas.getResults.output,
+    annotations: READ_ONLY
+  }, async ({ submissionId }) => {
+    const results = evaluator.getResults(submissionId);
+    const metrics = metricsCollector.getMetrics(submissionId);
+    return structured({
+      results,
+      metrics: metrics ? {
+        totalExecutionTime: metrics.totalExecutionTime,
+        averageExecutionTime: metrics.averageExecutionTime,
+        successRate: metrics.successRate
+      } : null
+    });
+  });
+
+  server.registerTool('validate_code', {
+    description: 'Check code syntax without running it',
+    inputSchema: schemas.validateCode.input,
+    outputSchema: schemas.validateCode.output,
+    annotations: READ_ONLY
+  }, async ({ code, language }) => structured(await evaluator.validateCode(code, language)));
+
+  server.registerTool('run_project', {
+    description: 'Install a local Node.js, Python, Go or Rust project in a container, then run its own build, lint, typecheck and test commands. The network is available only while dependencies install. The project folder is never modified. If the result says running, call get_project_run.',
+    inputSchema: schemas.runProject.input,
+    outputSchema: schemas.runProject.output,
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
+  }, async ({ path }) => describeRun(await projectRunner.wait(await projectRunner.start(path), MAX_WAIT_MS)));
+
+  server.registerTool('get_project_run', {
+    description: 'Get the progress or result of run_project. Waits up to 45 seconds for it to finish.',
+    inputSchema: schemas.getProjectRun.input,
+    outputSchema: schemas.getProjectRun.output,
+    annotations: READ_ONLY
+  }, async ({ runId, includeTests }) => describeRun(await projectRunner.wait(runId, MAX_WAIT_MS), includeTests));
+
+  server.registerTool('verify_requirements', {
+    description: 'Check PRD requirements against tests that really ran. First call it without evidence to list requirement IDs, and call get_project_run with includeTests to list tests. Then cite, for each requirement, only tests that would fail if the requirement were not met. Leave a requirement out if no test covers it. A requirement is verified only when every cited test passed.',
+    inputSchema: schemas.verifyRequirements.input,
+    outputSchema: schemas.verifyRequirements.output,
+    annotations: READ_ONLY
+  }, async ({ prd, runIds, evidence }) => {
+    const { requirements } = prdParser.parsePRD(prd);
+    if (requirements.length === 0) {
+      throw new Error('No requirements were found. Write them as list items, or as sentences with must, should, will or shall, under a Markdown heading.');
+    }
+    const runs = Array.from(new Set(runIds), runId => projectRunner.get(runId));
+    const report = verifyRequirements(requirements, evidence ?? [], runs);
+    return structured({ ...report, requirementSummary: summarizeRequirements(report.requirements) });
+  });
+
+  server.registerTool('evaluate_fullstack_project', {
+    description: 'Detect the project structure, check file syntax and list the PRD requirements. It does not run the project, so requirements are reported as not_verified; use run_project and verify_requirements to check them.',
+    inputSchema: schemas.evaluateProject.input,
+    outputSchema: schemas.evaluateProject.output,
+    annotations: READ_ONLY
+  }, async ({ files, prd }) => {
+    const { projectStructure, ...evaluation } =
+      await projectEvaluator.evaluateFullStackProject(randomUUID(), withLanguage(files), prd);
+    return structured({
+      ...evaluation,
+      projectStructure: {
+        isFullStack: projectStructure.isFullStack,
+        frontend: projectStructure.frontend?.framework.name ?? null,
+        backend: projectStructure.backend?.framework.name ?? null,
+        database: projectStructure.database?.name ?? null
+      }
+    });
+  });
+
+  server.registerTool('analyze_project_structure', {
+    description: 'Analyze project structure and detect frameworks',
+    inputSchema: schemas.analyzeStructure.input,
+    outputSchema: schemas.analyzeStructure.output,
+    annotations: READ_ONLY
+  }, async ({ files }) => {
+    const { isFullStack, frontend, backend, database, config: configFiles, tests, docs } =
+      projectEvaluator.analyzeStructure(withLanguage(files));
+    return structured({
+      isFullStack,
+      frontend: frontend && {
+        directory: frontend.directory,
+        framework: frontend.framework.name,
+        buildTool: frontend.framework.buildTool,
+        fileCount: frontend.files.length
+      },
+      backend: backend && {
+        directory: backend.directory,
+        framework: backend.framework.name,
+        language: backend.framework.language,
+        fileCount: backend.files.length
+      },
+      database: database && { type: database.name, orm: database.orm },
+      summary: {
+        totalFiles: files.length,
+        configFiles: configFiles.length,
+        testFiles: tests.length,
+        docFiles: docs.length
+      }
+    });
+  });
+
+  const resources: Array<[string, string, string, () => unknown]> = [
+    ['Code Submissions', 'code://submissions', 'List of all code submissions', () => evaluator.getSubmissions()],
+    ['Test Results', 'code://results', 'Test execution results and logs', () => evaluator.getAllResults()],
+    ['Performance Metrics', 'code://metrics', 'Success rates and timings', () => metricsCollector.getAllMetrics()]
+  ];
+  for (const [name, uri, description, read] of resources) {
+    server.registerResource(name, uri, { description, mimeType: 'application/json' }, async () => ({
+      contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(read(), null, 2) }]
+    }));
+  }
+
+  registerPrompts(server);
+  logger.info('proofrun-mcp ready on stdio');
+  return server;
+}
+
+async function main(): Promise<void> {
+  const [command, ...args] = process.argv.slice(2);
+  if (command === 'setup') {
+    await setup(args);
+  } else if (command) {
+    throw new Error(`Unknown command: ${command}. Usage: proofrun-mcp [setup [language...]]`);
+  } else {
+    await createServer().connect(new StdioServerTransport());
+  }
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});

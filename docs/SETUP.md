@@ -1,156 +1,69 @@
-# MCP Test Suite Setup Guide
+# Setup guide
 
-This guide will help you set up the MCP Test Suite server for local development and IDE integration.
+## 1. Install
 
-## Prerequisites
-
-- Node.js 18+
-- npm or yarn
-- Git
-- Supported languages installed locally (Python 3, Java, Go, Rust, etc.)
-
-## Installation Steps
-
-### 1. Clone and Setup
+You need Node.js 20 or later, and Docker running.
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/Horlarmeday/test-suite.git
 cd test-suite
 npm install
 npm run build
+node dist/server.js setup javascript python
 ```
 
-### 2. Environment Configuration
+Name the languages you need: `javascript`, `typescript`, `python`, `java`, `go`, `rust`, `c`, `cpp`. With no names, `setup` installs them all, about 4 GB.
 
-Create a `.env` file in the root directory:
+## 2. Connect your MCP client
+
+Use the absolute path to `dist/server.js` in every case, then restart the client.
+
+**Claude Code**
 
 ```bash
-# Server Configuration
-MCP_PORT=3000
-MCP_HOST=localhost
-MCP_LOG_LEVEL=info
-
-# Execution Settings
-MCP_TIMEOUT=30000
-MCP_WORKSPACE=/tmp/mcp-test-suite
-MCP_ENABLE_DOCKER=false
-
-# Development Settings
-NODE_ENV=development
+claude mcp add proofrun -- node /absolute/path/to/test-suite/dist/server.js
 ```
 
-### 3. Test the Server
+**Claude Desktop** and **Cursor**
 
-```bash
-# Run in development mode
-npm run dev
+Copy the `proofrun` entry from [configs/claude-desktop.json](../configs/claude-desktop.json) into:
 
-# Or build and run
-npm run build
-npm start
+- Claude Desktop on macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
+- Claude Desktop on Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+- Cursor: `~/.cursor/mcp.json`, or `.cursor/mcp.json` inside a project
+
+**VS Code**
+
+Create `.vscode/mcp.json` in your project:
+
+```json
+{
+  "servers": {
+    "proofrun": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/absolute/path/to/test-suite/dist/server.js"]
+    }
+  }
+}
 ```
 
-The server should start and display:
-```
-[2024-01-15T10:00:00.000Z] [INFO] MCP Test Suite Server initialized
-[2024-01-15T10:00:00.000Z] [INFO] Workspace directory ensured {"dir":"/tmp/mcp-test-suite"}
-[2024-01-15T10:00:00.000Z] [INFO] MCP Test Suite Server started on localhost:3000
-```
+## 3. Try it
 
-## IDE Integration
+Ask your assistant:
 
-### Cursor IDE Integration
+> Run the project in /absolute/path/to/my-project with proofrun and tell me which tests fail.
 
-1. **Find Cursor Config Directory**:
-   - macOS: `~/Library/Application Support/Cursor/User/globalStorage/rooveterinaryinc.cursor-mcp/settings.json`
-   - Windows: `%APPDATA%\Cursor\User\globalStorage\rooveterinaryinc.cursor-mcp\settings.json`
-   - Linux: `~/.config/Cursor/User/globalStorage/rooveterinaryinc.cursor-mcp/settings.json`
+To check a project against a requirements document, use the `verify_prd` prompt. The [README](../README.md) describes every tool and setting.
 
-2. **Add MCP Server Configuration**:
-   ```json
-   {
-     "mcpServers": {
-       "test-suite": {
-         "command": "node",
-         "args": ["/full/path/to/test-suite/dist/server.js"],
-         "env": {
-           "NODE_ENV": "development",
-           "MCP_LOG_LEVEL": "info"
-         }
-       }
-     }
-   }
-   ```
+## Troubleshooting
 
-3. **Update the Path**: Replace `/full/path/to/test-suite` with your actual project path
+| Message | What to do |
+|---|---|
+| `Docker is required to run code` | Install Docker, and make sure your MCP client can find the `docker` command |
+| `Docker is not responding` | Start Docker |
+| `The container image for … is not installed` | Run the `setup` command shown in the message |
+| `No supported project was found` | Point to the folder that contains the project's manifest, such as `package.json` |
+| `The project could not be copied into the sandbox` | In Docker Desktop, allow file sharing for that folder. On Linux, do not run the server as root |
 
-4. **Restart Cursor IDE**
-
-### Claude Desktop Integration
-
-1. **Find Claude Desktop Config**:
-   - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
-   - Windows: `%APPDATA%\Claude\claude_desktop_config.json`
-
-2. **Add Configuration**:
-   ```json
-   {
-     "mcpServers": {
-       "test-suite": {
-         "command": "node",
-         "args": ["/full/path/to/test-suite/dist/server.js"],
-         "env": {
-           "MCP_LOG_LEVEL": "info"
-         }
-       }
-     }
-   }
-   ```
-
-3. **Restart Claude Desktop**
-
-### VS Code with MCP Extension
-
-If using VS Code with an MCP extension:
-
-1. Install MCP extension from marketplace
-2. Add server configuration to settings:
-   ```json
-   {
-     "mcp.servers": {
-       "test-suite": {
-         "command": "node",
-         "args": ["dist/server.js"],
-         "cwd": "/full/path/to/test-suite"
-       }
-     }
-   }
-   ```
-
-## Verification
-
-### Test MCP Tools
-
-After integration, you should see these tools available in your IDE:
-
-- `submit_code` - Submit code for evaluation
-- `run_tests` - Execute tests on code
-- `get_results` - Get execution results
-- `validate_code` - Validate code syntax
-- `evaluate_fullstack_project` - Evaluate full-stack projects with PRD compliance
-- `analyze_project_structure` - Analyze project structure and frameworks
-
-### Test MCP Resources
-
-These resources should be accessible:
-
-- `code://submissions` - Code submissions list
-- `code://results` - Test execution results
-- `code://metrics` - Performance metrics
-
-### Sample Test
-
-Try this sample interaction in your IDE:
-
-```
-User: "Can you help me evaluate this JavaScript function?"
+Logs go to stderr. Set `MCP_LOG_LEVEL=debug` in the client's `env` block for more detail.

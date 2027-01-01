@@ -100,7 +100,7 @@ if __name__ == "__main__":
       },
       {
         "name": "Performance Test",
-        "testCode": "import sys\nimport time\nsys.path.append('.')\nfrom prime_checker import is_prime\n\n# Performance test\nstart_time = time.time()\nfor i in range(1000):\n    is_prime(997)  # Test with a known prime\nend_time = time.time()\n\nexecution_time = (end_time - start_time) * 1000  # Convert to ms\nprint(f'Performance test: {execution_time:.2f}ms for 1000 calls')\n\nif execution_time > 1000:\n    print('WARN: Performance may need optimization')\nelse:\n    print('PASS: Performance is good')",
+        "testCode": "import sys\nimport time\nsys.path.append('.')\nfrom prime_checker import is_prime\n\n# Performance test\nstart_time = time.time()\nfor i in range(1000):\n    is_prime(997)  # Test with a known prime\nend_time = time.time()\n\nexecution_time = (end_time - start_time) * 1000  # Convert to ms\nprint(f'Performance test: {execution_time:.2f}ms for 1000 calls')\n\nif execution_time > 1000:\n    sys.exit('FAIL: Performance needs optimization')\nelse:\n    print('PASS: Performance is good')",
         "language": "python",
         "timeout": 15000
       }
@@ -111,27 +111,7 @@ if __name__ == "__main__":
 
 ### Step 3: Expected Output
 
-The evaluation will provide:
-
-1. **Validation Results**:
-   - Syntax check: ✅ PASS
-   - Code compiles successfully
-
-2. **Test Results**:
-   - Basic Prime Tests: ✅ PASS
-   - Edge Case Tests: ✅ PASS
-   - Prime List Tests: ✅ PASS
-   - Performance Test: ✅ PASS
-
-3. **Performance Metrics**:
-   - Total execution time: ~50ms
-   - Success rate: 100%
-   - Code complexity: 4/10
-   - Maintainability: 9/10
-
-4. **Recommendations**:
-   - Consider using the Sieve of Eratosthenes for generating large lists of primes
-   - Add type hints for better code clarity
+`run_tests` returns one result per test with its output, exit code and execution time, plus a summary. `get_results` adds the success rate and timings. A test passes when its program exits with code 0.
 
 ## Example: Data Analysis Function
 

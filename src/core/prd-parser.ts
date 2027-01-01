@@ -1,6 +1,9 @@
 import { PRDDocument, PRDRequirement } from '../types/project.js';
 import { Logger } from '../utils/logger.js';
-import { v4 as uuidv4 } from 'uuid';
+import { createHash } from 'crypto';
+
+const mentions = (text: string, words: string[]): boolean =>
+  new RegExp(`\\b(?:${words.join('|')})s?\\b`, 'i').test(text);
 
 export class PRDParser {
   constructor(private logger: Logger) {}
@@ -65,7 +68,18 @@ export class PRDParser {
       requirements.push(...sectionRequirements);
     }
 
-    return requirements;
+    return this.assignIds(requirements);
+  }
+
+  private assignIds(requirements: PRDRequirement[]): PRDRequirement[] {
+    const seen = new Map<string, number>();
+    return requirements.map(requirement => {
+      const text = `${requirement.category}\n${requirement.description.replace(/\s+/g, ' ').toLowerCase()}`;
+      const hash = createHash('sha256').update(text).digest('hex').slice(0, 8);
+      const occurrence = (seen.get(hash) ?? 0) + 1;
+      seen.set(hash, occurrence);
+      return { ...requirement, id: occurrence === 1 ? `REQ-${hash}` : `REQ-${hash}-${occurrence}` };
+    });
   }
 
   private identifySections(lines: string[]): Array<{ type: string; content: string; category: 'frontend' | 'backend' | 'fullstack' }> {
@@ -107,15 +121,9 @@ export class PRDParser {
     const backendKeywords = ['backend', 'server', 'api', 'database', 'service', 'endpoint', 'route', 'controller'];
     const integrationKeywords = ['integration', 'fullstack', 'full-stack', 'end-to-end', 'system', 'architecture'];
 
-    const header = sectionHeader.toLowerCase();
-
-    if (integrationKeywords.some(keyword => header.includes(keyword))) {
-      return 'fullstack';
-    } else if (frontendKeywords.some(keyword => header.includes(keyword))) {
-      return 'frontend';
-    } else if (backendKeywords.some(keyword => header.includes(keyword))) {
-      return 'backend';
-    }
+    if (mentions(sectionHeader, integrationKeywords)) return 'fullstack';
+    if (mentions(sectionHeader, frontendKeywords)) return 'frontend';
+    if (mentions(sectionHeader, backendKeywords)) return 'backend';
 
     return 'fullstack'; // Default to fullstack if unclear
   }
@@ -138,25 +146,9 @@ export class PRDParser {
     // Skip empty lines and headers
     if (!line || line.startsWith('#')) return null;
 
-    // Look for numbered lists, bullets, or requirement patterns
-    const patterns = [
-      /^\d+\.\s*(.+)$/, // 1. requirement
-      /^[\-\*]\s*(.+)$/, // - requirement or * requirement
-      /^(.+)\s+(should|must|will|shall)\s+(.+)$/i, // "System should do X"
-      /^(.+)$/  // Fallback: treat any line as potential requirement
-    ];
-
-    let description = '';
-    let match = null;
-
-    for (const pattern of patterns) {
-      match = line.match(pattern);
-      if (match) {
-        description = match[1] || match[0];
-        break;
-      }
-    }
-
+    const listItem = line.match(/^(?:\d+[.)]|[-*])\s*(.+)$/);
+    const isStatement = /\b(should|must|will|shall)\b/i.test(line);
+    const description = listItem ? listItem[1] : isStatement ? line : '';
     if (!description) return null;
 
     // Determine requirement type based on content
@@ -166,7 +158,7 @@ export class PRDParser {
     const acceptance = this.extractAcceptanceCriteria(description);
 
     return {
-      id: uuidv4(),
+      id: '',
       type,
       category,
       description: description.trim(),
@@ -179,42 +171,25 @@ export class PRDParser {
   private determineRequirementType(description: string): PRDRequirement['type'] {
     const desc = description.toLowerCase();
 
-    // API endpoint patterns
-    if (desc.includes('endpoint') || desc.includes('api') ||
-        desc.match(/get|post|put|delete|patch/i) ||
-        desc.includes('route') || desc.includes('/api/')) {
+    if (/\b(GET|POST|PUT|DELETE|PATCH)\b/.test(description) || mentions(desc, ['endpoint', 'api', 'route'])) {
       return 'api-endpoint';
     }
-
-    // UI component patterns
-    if (desc.includes('component') || desc.includes('button') || desc.includes('form') ||
-        desc.includes('display') || desc.includes('show') || desc.includes('render') ||
-        desc.includes('page') || desc.includes('interface')) {
+    if (mentions(desc, ['form', 'page']) || /\b(component|button|display|show|render|interface)/.test(desc)) {
       return 'ui-component';
     }
-
-    // Database patterns
-    if (desc.includes('database') || desc.includes('store') || desc.includes('persist') ||
-        desc.includes('save') || desc.includes('query') || desc.includes('schema')) {
+    if (/\b(database|stor(e|es|ed|age|ing)\b|persist|save|quer(y|ies)|schema)/.test(desc)) {
       return 'database';
     }
-
-    // Performance patterns
-    if (desc.includes('performance') || desc.includes('speed') || desc.includes('fast') ||
-        desc.includes('load time') || desc.includes('response time') ||
-        desc.match(/\d+\s*(ms|seconds?|minutes?)/)) {
+    if (/\b(performance|speed|fast|faster)\b|\b(load|response) time|\d+\s*(ms|seconds?|minutes?)\b/.test(desc)) {
       return 'performance';
     }
-
-    // Security patterns
-    if (desc.includes('security') || desc.includes('authentication') || desc.includes('authorization') ||
-        desc.includes('validate') || desc.includes('sanitize') || desc.includes('secure')) {
+    if (mentions(desc, ['frontend']) && mentions(desc, ['backend'])) {
+      return 'integration';
+    }
+    if (/\b(security|secure|authenticat|authoriz|validat|sanitiz|encrypt)/.test(desc)) {
       return 'security';
     }
-
-    // Integration patterns
-    if (desc.includes('integrate') || desc.includes('connect') || desc.includes('communicate') ||
-        desc.includes('between') || desc.includes('frontend') && desc.includes('backend')) {
+    if (/\b(integrat|connect|communicat|between\b)/.test(desc)) {
       return 'integration';
     }
 
@@ -261,10 +236,9 @@ export class PRDParser {
              desc.includes('deny') || desc.includes('authenticate');
     }
 
-    // General requirements need specific verifiable criteria
+    // ! 'should' or 'must' alone does not make a requirement measurable
     if (type === 'general') {
-      return desc.includes('return') || desc.includes('display') || desc.includes('should') ||
-             desc.includes('must') || desc.includes('will') || desc.includes('respond');
+      return /\b(return|respond|reject|redirect|send|log)|\d/.test(desc);
     }
 
     return false;

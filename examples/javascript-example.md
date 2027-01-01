@@ -52,13 +52,13 @@ Using the MCP tools in your IDE:
     "testCases": [
       {
         "name": "Basic Fibonacci Test",
-        "testCode": "const fib = require('./fibonacci.js');\nconsole.assert(fib(0) === 0, 'fib(0) should be 0');\nconsole.assert(fib(1) === 1, 'fib(1) should be 1');\nconsole.assert(fib(5) === 5, 'fib(5) should be 5');\nconsole.assert(fib(10) === 55, 'fib(10) should be 55');\nconsole.log('All basic tests passed!');",
+        "testCode": "const assert = require('node:assert');\nconst fib = require('./fibonacci.js');\nassert(fib(0) === 0, 'fib(0) should be 0');\nassert(fib(1) === 1, 'fib(1) should be 1');\nassert(fib(5) === 5, 'fib(5) should be 5');\nassert(fib(10) === 55, 'fib(10) should be 55');\nconsole.log('All basic tests passed!');",
         "language": "javascript",
         "timeout": 10000
       },
       {
         "name": "Performance Test",
-        "testCode": "const fib = require('./fibonacci.js');\nconst start = Date.now();\nfib(30);\nconst end = Date.now();\nconst duration = end - start;\nconsole.log(`Execution time: ${duration}ms`);\nif (duration > 5000) {\n  console.log('WARN: Function may be slow for large inputs');\n} else {\n  console.log('PASS: Performance is acceptable');\n}",
+        "testCode": "const fib = require('./fibonacci.js');\nconst start = Date.now();\nfib(30);\nconst end = Date.now();\nconst duration = end - start;\nconsole.log(`Execution time: ${duration}ms`);\nif (duration > 5000) {\n  console.log('FAIL: Function is too slow');\n  process.exit(1);\n} else {\n  console.log('PASS: Performance is acceptable');\n}",
         "language": "javascript",
         "timeout": 10000
       }
@@ -79,26 +79,7 @@ Using the MCP tools in your IDE:
 
 ### Step 3: Expected Output
 
-The evaluation will provide:
-
-1. **Validation Results**:
-   - Syntax check: ✅ PASS
-   - No syntax errors detected
-
-2. **Test Results**:
-   - Basic Fibonacci Test: ✅ PASS
-   - Performance Test: ⚠️ WARN (slow for large inputs)
-
-3. **Performance Metrics**:
-   - Total execution time: ~200ms
-   - Average execution time: ~100ms
-   - Success rate: 100%
-   - Code complexity: 3/10
-   - Maintainability: 8/10
-
-4. **Recommendations**:
-   - Consider memoization for better performance
-   - Add input validation for negative numbers
+`run_tests` returns one result per test with its output, exit code and execution time, plus a summary. `get_results` adds the success rate and timings. A test passes when its program exits with code 0.
 
 ## Example: Optimized Fibonacci
 
@@ -121,10 +102,7 @@ if (typeof module !== 'undefined' && module.exports) {
 
 ### Performance Comparison
 
-The optimized version will show:
-- Faster execution for large inputs
-- Better performance metrics
-- Improved maintainability score
+Submit both versions and compare their `executionTime` values.
 
 ## Common Use Cases
 

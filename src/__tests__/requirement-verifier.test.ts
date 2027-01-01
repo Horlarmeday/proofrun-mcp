@@ -15,6 +15,7 @@ const run = (tests: TestOutcome[] | null, overrides: Partial<ProjectRun> = {}): 
   status: 'finished',
   ecosystem: 'node',
   withheldFiles: [],
+  placeholderEnv: [],
   steps: [{ name: 'test', command: 'npm test', status: 'passed', durationMs: 1, output: '' }],
   tests,
   ...overrides

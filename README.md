@@ -62,6 +62,8 @@ Give `run_project` the absolute path of a folder that contains `package.json`, `
 
 Some builds download files, such as Next.js apps that use Google Fonts. These fail because the network is off, and the step's `note` says so. To allow it, set `allowBuildNetwork: true`. Tests still run offline.
 
+Some projects need environment variables just to build. Because `.env` files are not copied, pass placeholder values with `env`, such as `{ "DATABASE_URL": "postgresql://user:password@localhost:5432/placeholder" }`. Every step except install receives them. **Do not pass real secrets:** the project's code can read them, and a build with `allowBuildNetwork` could send them elsewhere.
+
 Long runs return `status: "running"` and a `runId`; call `get_project_run` until it finishes. Individual test results are available for Jest, Vitest, pytest, `go test` and `cargo test`. Other runners report only pass or fail.
 
 Projects run in the standard image for their language, so tests that need a database, a browser or another language's tools will fail.

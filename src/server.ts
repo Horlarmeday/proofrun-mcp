@@ -31,7 +31,7 @@ function structured(payload: object): CallToolResult {
 }
 
 function describeRun(run: ProjectRun, includeTests = false): CallToolResult {
-  const { runId, status, error, ecosystem, withheldFiles, steps, tests } = run;
+  const { runId, status, error, ecosystem, withheldFiles, placeholderEnv, steps, tests } = run;
   const count = (wanted: string) => tests?.filter(test => test.status === wanted).length ?? 0;
   return structured({
     runId,
@@ -40,6 +40,7 @@ function describeRun(run: ProjectRun, includeTests = false): CallToolResult {
     ecosystem,
     success: status === 'running' ? null : runSucceeded(run),
     withheldFiles,
+    placeholderEnv,
     steps,
     tests: tests && {
       total: tests.length,
@@ -125,8 +126,8 @@ function createServer(): McpServer {
     inputSchema: schemas.runProject.input,
     outputSchema: schemas.runProject.output,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
-  }, async ({ path, allowBuildNetwork }) =>
-    describeRun(await projectRunner.wait(await projectRunner.start(path, { allowBuildNetwork }), MAX_WAIT_MS)));
+  }, async ({ path, allowBuildNetwork, env }) =>
+    describeRun(await projectRunner.wait(await projectRunner.start(path, { allowBuildNetwork, env }), MAX_WAIT_MS)));
 
   server.registerTool('get_project_run', {
     description: 'Get the progress or result of run_project. Waits up to 45 seconds for it to finish.',

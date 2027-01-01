@@ -82,51 +82,52 @@ ecommerce-platform/
 }
 ```
 
-### Step 2: Expected Evaluation Results
+### Step 2: Response format
 
-The MCP server will return comprehensive analysis:
+The values below are illustrative. Requirements are always `not_verified` in this version, because the server does not run the project.
 
 ```json
 {
-  "success": true,
-  "submissionId": "fullstack-1694123456789",
+  "evaluationId": "6f1c0a52-...",
+  "syntax": {
+    "checked": 6,
+    "problems": [
+      {
+        "path": "backend/routes/users.js",
+        "errors": [
+          "line 1: ';' expected."
+        ]
+      }
+    ],
+    "unchecked": [
+      "README.md"
+    ]
+  },
+  "requirements": [
+    {
+      "description": "GET /api/products endpoint should return array of products",
+      "category": "backend",
+      "type": "api-endpoint",
+      "status": "not_verified",
+      "reason": "This version checks syntax and structure only. ..."
+    }
+  ],
+  "requirementSummary": {
+    "total": 1,
+    "verified": 0,
+    "failed": 0,
+    "notVerified": 1
+  },
+  "recommendations": [
+    "Fix syntax errors in 1 file(s)",
+    "No test files were found: add tests"
+  ],
   "projectStructure": {
     "isFullStack": true,
     "frontend": "react",
     "backend": "express",
     "database": "mongodb"
-  },
-  "prdCompliance": {
-    "overall": 87.5,
-    "frontend": 90.0,
-    "backend": 95.0,
-    "integration": 78.0
-  },
-  "testSummary": {
-    "frontend": {
-      "total": 5,
-      "passed": 4
-    },
-    "backend": {
-      "total": 6,
-      "passed": 6
-    },
-    "integration": {
-      "total": 4,
-      "passed": 3
-    }
-  },
-  "recommendations": [
-    "Great! Full-stack architecture detected",
-    "Add error boundary components for better error handling",
-    "Consider implementing API rate limiting",
-    "Add input validation on frontend forms",
-    "Implement loading states for better UX"
-  ],
-  "issues": [
-    "frontend: Missing addToCart function implementation",
-    "integration: CORS configuration needs frontend URL whitelist"
-  ]
+  }
 }
 ```
 
@@ -253,16 +254,7 @@ Last Updated: 2024-09-15
 
 ### Using with Complex PRD
 
-The server will parse this complex PRD and generate targeted tests for each requirement type, measuring compliance against actual implementation.
-
-## Benefits of Full-Stack Evaluation
-
-1. **Comprehensive Analysis**: Tests frontend, backend, and integration together
-2. **PRD Compliance**: Validates implementation against requirements
-3. **Framework Detection**: Automatically adapts tests to detected frameworks
-4. **Performance Metrics**: Measures actual execution time and resource usage
-5. **Actionable Recommendations**: Provides specific improvement suggestions
-6. **Flexible Structure**: Works with any folder naming convention
+The server lists each requirement with its category, type and priority. It does not verify them yet.
 
 ## Integration with Development Workflow
 
@@ -277,23 +269,3 @@ The server will parse this complex PRD and generate targeted tests for each requ
 // 3. Call the evaluate_fullstack_project tool
 // 4. Show detailed results and recommendations
 ```
-
-### Continuous Integration
-```yaml
-# .github/workflows/code-quality.yml
-name: Code Quality Check
-on: [push, pull_request]
-jobs:
-  evaluate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - name: Evaluate Full-Stack Quality
-        run: |
-          # Call MCP server to evaluate project
-          curl -X POST localhost:3000/api/evaluate \
-            -H "Content-Type: application/json" \
-            -d @project-files.json
-```
-
-This enhanced MCP server now provides enterprise-grade code evaluation capabilities similar to TestSprite, with the added benefit of local IDE integration and flexible deployment options.

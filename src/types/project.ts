@@ -64,36 +64,27 @@ export interface PRDDocument {
   };
 }
 
-export interface FullStackTestResult {
-  submissionId: string;
-  projectStructure: ProjectStructure;
-  prdCompliance: {
-    overall: number; // percentage
-    frontend: number;
-    backend: number;
-    integration: number;
-  };
-  testResults: {
-    frontend: FullStackExecutionResult[];
-    backend: FullStackExecutionResult[];
-    integration: FullStackExecutionResult[];
-    database?: FullStackExecutionResult[];
-  };
-  recommendations: string[];
-  issues: string[];
+export interface SyntaxReport {
+  checked: number;
+  problems: Array<{ path: string; errors: string[] }>;
+  unchecked: string[];
 }
 
-export interface FullStackExecutionResult {
-  id: string;
-  submissionId: string;
-  testCaseId?: string;
-  requirementId?: string;
-  success: boolean;
-  output: string;
-  error?: string;
-  executionTime: number;
-  memoryUsage?: number;
-  exitCode?: number;
-  timestamp: Date;
-  category: 'frontend' | 'backend' | 'integration' | 'database';
+export interface RequirementResult extends PRDRequirement {
+  status: 'verified' | 'failed' | 'not_verified';
+  reason: string;
+}
+
+export interface ProjectEvaluation {
+  evaluationId: string;
+  projectStructure: ProjectStructure;
+  syntax: SyntaxReport;
+  requirements: RequirementResult[];
+  requirementSummary: {
+    total: number;
+    verified: number;
+    failed: number;
+    notVerified: number;
+  };
+  recommendations: string[];
 }

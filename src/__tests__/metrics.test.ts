@@ -37,6 +37,7 @@ describe('MetricsCollector', () => {
       expect(metrics.averageExecutionTime).toBe(150);
       expect(metrics.successRate).toBe(1.0);
       expect(metrics.testResults).toBe(results);
+      expect(metrics).not.toHaveProperty('codeQuality');
     });
 
     it('should calculate metrics correctly for mixed results', () => {

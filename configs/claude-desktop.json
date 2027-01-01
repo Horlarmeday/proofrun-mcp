@@ -1,11 +1,10 @@
 {
   "mcpServers": {
-    "test-suite": {
+    "proofrun": {
       "command": "node",
-      "args": ["/Users/mahmudaj/Desktop/Projects/Personal/MCP-Servers/dist/server.js"],
+      "args": ["/absolute/path/to/this/repo/dist/server.js"],
       "env": {
-        "MCP_LOG_LEVEL": "info",
-        "MCP_WORKSPACE": "/tmp/mcp-test-suite"
+        "MCP_LOG_LEVEL": "info"
       }
     }
   }

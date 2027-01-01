@@ -17,9 +17,9 @@ export class Logger {
     const logMessage = `[${timestamp}] [${level.toUpperCase()}] ${message}`;
 
     if (data) {
-      console.log(logMessage, data);
+      console.error(logMessage, data);
     } else {
-      console.log(logMessage);
+      console.error(logMessage);
     }
   }
 

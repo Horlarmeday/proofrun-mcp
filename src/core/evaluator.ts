@@ -1,10 +1,11 @@
-import { spawn } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
-import tmp from 'tmp';
-import { CodeSubmission, ExecutionResult, TestCase, ServerConfig } from '../types/index.js';
+import { CodeSubmission, ExecutionResult, TestCase, TestCaseInput, ServerConfig } from '../types/index.js';
 import { Logger } from '../utils/logger.js';
+import { runProcess } from '../utils/process.js';
+import { getLanguage } from './languages.js';
+import { checkSnippet } from './syntax-checker.js';
 
 export class CodeEvaluator {
   private submissions = new Map<string, CodeSubmission>();
@@ -15,265 +16,134 @@ export class CodeEvaluator {
     private config: ServerConfig,
     private logger: Logger
   ) {
-    this.workspaceDir = config.workspaceDir;
-    this.ensureWorkspaceDir();
+    this.workspaceDir = path.resolve(config.workspaceDir);
   }
 
-  private async ensureWorkspaceDir(): Promise<void> {
-    try {
-      await fs.ensureDir(this.workspaceDir);
-      this.logger.info('Workspace directory ensured', { dir: this.workspaceDir });
-    } catch (error) {
-      this.logger.error('Failed to create workspace directory', error);
-      throw error;
-    }
-  }
-
-  async submitCode(submission: {
-    files: Array<{
-      path: string;
-      content: string;
-      language: string;
-    }>;
-    metadata?: {
-      description?: string;
-      requirements?: string;
-      testFramework?: string;
-    };
-  }): Promise<CodeSubmission> {
+  async submitCode(submission: Pick<CodeSubmission, 'files' | 'metadata'>): Promise<CodeSubmission> {
     const id = uuidv4();
+    const submissionDir = path.join(this.workspaceDir, id);
+    const targets = submission.files.map(file => ({
+      target: this.resolveInside(submissionDir, file.path),
+      content: file.content
+    }));
+
+    await fs.ensureDir(submissionDir);
+    for (const { target, content } of targets) {
+      await fs.outputFile(target, content);
+    }
+
     const codeSubmission: CodeSubmission = {
       id,
       files: submission.files,
       metadata: submission.metadata,
       timestamp: new Date()
     };
-
     this.submissions.set(id, codeSubmission);
     this.logger.info('Code submitted', { id, fileCount: submission.files.length });
-
-    // Create workspace for this submission
-    const submissionDir = path.join(this.workspaceDir, id);
-    await fs.ensureDir(submissionDir);
-
-    // Write files to workspace
-    for (const file of submission.files) {
-      const filePath = path.join(submissionDir, file.path);
-      await fs.ensureDir(path.dirname(filePath));
-      await fs.writeFile(filePath, file.content);
-    }
-
     return codeSubmission;
   }
 
-  async validateCode(code: string, language: string): Promise<{
-    valid: boolean;
-    errors: string[];
-    warnings: string[];
-  }> {
-    const tempFile = tmp.fileSync({ postfix: this.getFileExtension(language) });
-
-    try {
-      await fs.writeFile(tempFile.name, code);
-
-      const validationResult = await this.runValidation(tempFile.name, language);
-      return validationResult;
-    } finally {
-      tempFile.removeCallback();
-    }
+  async validateCode(code: string, language: string): Promise<{ valid: boolean; errors: string[] }> {
+    const errors = await checkSnippet(code, language);
+    return { valid: errors.length === 0, errors };
   }
 
-  async runTests(submissionId: string, testCases: TestCase[]): Promise<ExecutionResult[]> {
-    const submission = this.submissions.get(submissionId);
-    if (!submission) {
-      throw new Error(`Submission not found: ${submissionId}`);
+  async runTests(submissionId: string, testCases: TestCaseInput[]): Promise<ExecutionResult[]> {
+    this.requireSubmission(submissionId);
+    if (testCases.length === 0) {
+      throw new Error('No test cases provided');
     }
 
-    const results: ExecutionResult[] = [];
     const submissionDir = path.join(this.workspaceDir, submissionId);
-
     this.logger.info('Running tests', { submissionId, testCount: testCases.length });
 
+    const results: ExecutionResult[] = [];
     for (const testCase of testCases) {
-      try {
-        const result = await this.executeTest(submissionDir, testCase, submissionId);
-        results.push(result);
-      } catch (error) {
-        const errorResult: ExecutionResult = {
-          id: uuidv4(),
-          submissionId,
-          testCaseId: testCase.id,
-          success: false,
-          output: '',
-          error: error instanceof Error ? error.message : 'Unknown error',
-          executionTime: 0,
-          timestamp: new Date()
-        };
-        results.push(errorResult);
-      }
+      results.push(await this.executeTest(submissionDir, { id: uuidv4(), ...testCase }, submissionId));
     }
 
-    // Store results
-    const existingResults = this.results.get(submissionId) || [];
-    this.results.set(submissionId, [...existingResults, ...results]);
-
+    this.results.set(submissionId, [...(this.results.get(submissionId) ?? []), ...results]);
     return results;
   }
 
-  private async executeTest(workspaceDir: string, testCase: TestCase, submissionId: string): Promise<ExecutionResult> {
+  private async executeTest(directory: string, testCase: TestCase, submissionId: string): Promise<ExecutionResult> {
+    const id = uuidv4();
     const startTime = Date.now();
-    const testId = uuidv4();
+    const baseName = `test_${id.replaceAll('-', '_')}`;
+    const binary = path.join(directory, process.platform === 'win32' ? `${baseName}.exe` : `${baseName}.bin`);
+    let source: string | undefined;
 
-    // Write test file
-    const testFileName = `test_${testId}${this.getFileExtension(testCase.language)}`;
-    const testFilePath = path.join(workspaceDir, testFileName);
-    await fs.writeFile(testFilePath, testCase.testCode);
-
-    return new Promise((resolve) => {
-      const command = this.getExecutionCommand(testCase.language, testFileName);
-      const [cmd, ...args] = command.split(' ');
-
-      const child = spawn(cmd, args, {
-        cwd: workspaceDir,
-        stdio: 'pipe',
-        timeout: testCase.timeout || this.config.executionTimeout
-      });
-
-      let _stdout = '';
-      let stderr = '';
-
-      child.stdout?.on('data', (data) => {
-        _stdout += data.toString();
-      });
-
-      child.stderr?.on('data', (data) => {
-        stderr += data.toString();
-      });
-
-      child.on('close', (code, signal) => {
-        const executionTime = Date.now() - startTime;
-        const success = code === 0 && !signal;
-
-        const result: ExecutionResult = {
-          id: testId,
-          submissionId,
-          testCaseId: testCase.id,
-          success,
-          output: _stdout,
-          error: stderr || (signal ? `Process killed by signal: ${signal}` : undefined),
-          executionTime,
-          exitCode: code || undefined,
-          timestamp: new Date()
-        };
-
-        // Clean up test file
-        fs.remove(testFilePath).catch(err =>
-          this.logger.warn('Failed to clean up test file', { file: testFilePath, error: err })
-        );
-
-        resolve(result);
-      });
-
-      child.on('error', (error) => {
-        const executionTime = Date.now() - startTime;
-        resolve({
-          id: testId,
-          submissionId,
-          testCaseId: testCase.id,
-          success: false,
-          output: '',
-          error: error.message,
-          executionTime,
-          timestamp: new Date()
-        });
-      });
+    const finish = (result: Pick<ExecutionResult, 'success' | 'output' | 'error' | 'stderr' | 'exitCode'>): ExecutionResult => ({
+      id,
+      submissionId,
+      testCaseId: testCase.id,
+      testName: testCase.name,
+      executionTime: Date.now() - startTime,
+      timestamp: new Date(),
+      ...result
     });
-  }
 
-  private async runValidation(filePath: string, language: string): Promise<{
-    valid: boolean;
-    errors: string[];
-    warnings: string[];
-  }> {
-    const command = this.getValidationCommand(language, filePath);
-    if (!command) {
-      return { valid: true, errors: [], warnings: [] };
+    try {
+      const language = getLanguage(testCase.language);
+      source = path.join(directory, `${baseName}${language.extension}`);
+      await fs.writeFile(source, testCase.testCode);
+      const plan = language.plan(source, binary);
+
+      if (plan.compile) {
+        const compiled = await runProcess(plan.compile.command, plan.compile.args, {
+          cwd: directory,
+          timeout: this.config.executionTimeout
+        });
+        if (compiled.exitCode !== 0) {
+          const reason = compiled.timedOut ? 'timed out' : compiled.stderr || `exit code ${compiled.exitCode}`;
+          return finish({
+            success: false,
+            output: compiled.stdout,
+            error: `Compilation failed: ${reason}`,
+            exitCode: compiled.exitCode ?? undefined
+          });
+        }
+      }
+
+      const timeout = testCase.timeout || this.config.executionTimeout;
+      const outcome = await runProcess(plan.run.command, plan.run.args, { cwd: directory, timeout });
+      const success = outcome.exitCode === 0 && !outcome.timedOut;
+      let error: string | undefined;
+      if (outcome.timedOut) error = `Timed out after ${timeout}ms`;
+      else if (outcome.signal) error = `Process killed by signal: ${outcome.signal}`;
+      else if (!success) error = outcome.stderr || `Exited with code ${outcome.exitCode}`;
+
+      return finish({
+        success,
+        output: outcome.stdout,
+        error,
+        stderr: outcome.stderr || undefined,
+        exitCode: outcome.exitCode ?? undefined
+      });
+    } catch (error) {
+      return finish({
+        success: false,
+        output: '',
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await Promise.all([source, binary].map(file => file && fs.remove(file)));
     }
-
-    return new Promise((resolve) => {
-      const [cmd, ...args] = command.split(' ');
-      const child = spawn(cmd, args, {
-        stdio: 'pipe',
-        timeout: 10000 // 10 second timeout for validation
-      });
-
-      let _stdout = ''; // eslint-disable-line @typescript-eslint/no-unused-vars
-      let stderr = '';
-
-      child.stdout?.on('data', (data) => {
-        _stdout += data.toString();
-      });
-
-      child.stderr?.on('data', (data) => {
-        stderr += data.toString();
-      });
-
-      child.on('close', (code) => {
-        const valid = code === 0;
-        const errors = valid ? [] : stderr.split('\n').filter(line => line.trim());
-        const warnings: string[] = [];
-
-        resolve({ valid, errors, warnings });
-      });
-
-      child.on('error', (error) => {
-        resolve({
-          valid: false,
-          errors: [error.message],
-          warnings: []
-        });
-      });
-    });
   }
 
-  private getFileExtension(language: string): string {
-    const extensions: Record<string, string> = {
-      'javascript': '.js',
-      'typescript': '.ts',
-      'python': '.py',
-      'java': '.java',
-      'go': '.go',
-      'rust': '.rs',
-      'cpp': '.cpp',
-      'c': '.c'
-    };
-    return extensions[language.toLowerCase()] || '.txt';
+  private resolveInside(directory: string, filePath: string): string {
+    const target = path.resolve(directory, filePath);
+    const relative = path.relative(directory, target);
+    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      throw new Error(`File path must stay inside the submission directory: ${filePath}`);
+    }
+    return target;
   }
 
-  private getExecutionCommand(language: string, fileName: string): string {
-    const commands: Record<string, string> = {
-      'javascript': `node ${fileName}`,
-      'typescript': `npx tsx ${fileName}`,
-      'python': `python3 ${fileName}`,
-      'java': `javac ${fileName} && java ${fileName.replace('.java', '')}`,
-      'go': `go run ${fileName}`,
-      'rust': `rustc ${fileName} && ./${fileName.replace('.rs', '')}`,
-      'cpp': `g++ -o ${fileName.replace('.cpp', '')} ${fileName} && ./${fileName.replace('.cpp', '')}`,
-      'c': `gcc -o ${fileName.replace('.c', '')} ${fileName} && ./${fileName.replace('.c', '')}`
-    };
-    return commands[language.toLowerCase()] || `echo "Unsupported language: ${language}"`;
-  }
-
-  private getValidationCommand(language: string, filePath: string): string | null {
-    const commands: Record<string, string> = {
-      'javascript': `node --check ${filePath}`,
-      'typescript': `npx tsc --noEmit ${filePath}`,
-      'python': `python3 -m py_compile ${filePath}`,
-      'java': `javac -Xstdout /dev/null ${filePath}`,
-      'go': `go vet ${filePath}`,
-      'rust': `rustc --parse-only ${filePath}`
-    };
-    return commands[language.toLowerCase()] || null;
+  private requireSubmission(submissionId: string): void {
+    if (!this.submissions.has(submissionId)) {
+      throw new Error(`Submission not found: ${submissionId}`);
+    }
   }
 
   getSubmissions(): CodeSubmission[] {
@@ -281,15 +151,12 @@ export class CodeEvaluator {
   }
 
   getResults(submissionId: string): ExecutionResult[] {
-    return this.results.get(submissionId) || [];
+    this.requireSubmission(submissionId);
+    return this.results.get(submissionId) ?? [];
   }
 
   getAllResults(): Record<string, ExecutionResult[]> {
-    const allResults: Record<string, ExecutionResult[]> = {};
-    for (const [submissionId, results] of this.results.entries()) {
-      allResults[submissionId] = results;
-    }
-    return allResults;
+    return Object.fromEntries(this.results);
   }
 
   async cleanup(): Promise<void> {

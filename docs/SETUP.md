@@ -20,24 +20,9 @@ npm install
 npm run build
 ```
 
-### 2. Environment Configuration
+### 2. Configuration
 
-Create a `.env` file in the root directory:
-
-```bash
-# Server Configuration
-MCP_PORT=3000
-MCP_HOST=localhost
-MCP_LOG_LEVEL=info
-
-# Execution Settings
-MCP_TIMEOUT=30000
-MCP_WORKSPACE=/tmp/mcp-test-suite
-MCP_ENABLE_DOCKER=false
-
-# Development Settings
-NODE_ENV=development
-```
+All settings are optional. Set them in the `env` block of your MCP client configuration; the README lists them.
 
 ### 3. Test the Server
 
@@ -50,21 +35,17 @@ npm run build
 npm start
 ```
 
-The server should start and display:
+The server logs to stderr and then waits for an MCP client on stdin:
 ```
 [2024-01-15T10:00:00.000Z] [INFO] MCP Test Suite Server initialized
-[2024-01-15T10:00:00.000Z] [INFO] Workspace directory ensured {"dir":"/tmp/mcp-test-suite"}
-[2024-01-15T10:00:00.000Z] [INFO] MCP Test Suite Server started on localhost:3000
+[2024-01-15T10:00:00.000Z] [INFO] MCP Test Suite Server started on stdio
 ```
 
 ## IDE Integration
 
 ### Cursor IDE Integration
 
-1. **Find Cursor Config Directory**:
-   - macOS: `~/Library/Application Support/Cursor/User/globalStorage/rooveterinaryinc.cursor-mcp/settings.json`
-   - Windows: `%APPDATA%\Cursor\User\globalStorage\rooveterinaryinc.cursor-mcp\settings.json`
-   - Linux: `~/.config/Cursor/User/globalStorage/rooveterinaryinc.cursor-mcp/settings.json`
+1. **Open the Cursor config**: `~/.cursor/mcp.json`, or `.cursor/mcp.json` inside a project
 
 2. **Add MCP Server Configuration**:
    ```json
@@ -137,7 +118,7 @@ After integration, you should see these tools available in your IDE:
 - `run_tests` - Execute tests on code
 - `get_results` - Get execution results
 - `validate_code` - Validate code syntax
-- `evaluate_fullstack_project` - Evaluate full-stack projects with PRD compliance
+- `evaluate_fullstack_project` - Check project structure and syntax, and list PRD requirements
 - `analyze_project_structure` - Analyze project structure and frameworks
 
 ### Test MCP Resources

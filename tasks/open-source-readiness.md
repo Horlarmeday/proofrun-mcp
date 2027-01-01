@@ -1,0 +1,81 @@
+# Open-source readiness plan
+
+Status: Phase 1 complete on branch `phase-1-honest-and-working`. Phase 2 in progress.
+Complexity: S = small, M = medium, L = large.
+
+## Decisions (2027-01-01)
+
+- [x] Product direction: evidence-based PRD checking
+- [x] Sandbox: require a container for untrusted code
+- [x] Package name: `proofrun-mcp` (not on the npm registry when checked)
+- [ ] License: README and package.json say MIT, but there is no LICENSE file
+
+## Phase 1: Make it honest and working
+
+- [x] (S) Send all logs to stderr. Accept: a session produces zero non-JSON lines on stdout
+- [x] (S) Fix Jest under `"type": "module"` and `.js` import resolution. Accept: all 6 suites load
+- [x] (M) Fix the 11 failing tests, deciding case by case whether the code or the test is wrong. Accept: suite is green
+- [x] (S) Fix the 9 lint errors. Accept: `npm run lint` exits 0
+- [x] (S) Reject file paths that leave the submission directory. Accept: `../../x` is refused, with a test
+- [x] (S) Stop passing the server's environment to executed code. Accept: a canary variable is not visible
+- [x] (M) Replace `split(' ')` commands with separate compile and run steps. Accept: Java, Rust, C and C++ hello-world pass
+- [x] (S) Return an error for unsupported languages. Accept: `cobol` does not report success
+- [x] (S) Start correctly when launched through a symlink (npm/npx bin). Accept: an installed bin answers `initialize`
+- [x] (M) Remove simulated checks and invented scores (build, render, health, connectivity, database, PRD, complexity, maintainability, coverage). Accept: no check passes without examining the project
+- [x] (S) Connect `MetricsCollector` to `run_tests`. Accept: `get_results` returns metrics
+- [x] (S) Implement `prompts/get`, or stop advertising prompts
+- [x] (S) Remove unused dependencies (chokidar, express, ws, child_process, tmp)
+- [ ] (S) Remove the unused `port` and `host` settings. Left in place because `port` has an uncommitted edit by the owner
+
+## Phase 2: Make it useful
+
+- [ ] (M) Upgrade the MCP SDK from 0.5.0 to 1.x with validated tool inputs and structured output
+- [ ] (L) Accept a local project path, so clients do not have to send every file's content
+- [ ] (L) Detect and run the project's real install, build, lint and test commands; parse framework results and coverage
+- [ ] (L) Container sandbox: no network by default, CPU, memory, process and output limits, whole-process-tree timeout
+- [ ] (L) PRD compliance with evidence: each requirement is verified, failed or not verified, and links to the test or code behind it
+- [ ] (M) Parse manifests for framework detection instead of substring matching
+- [ ] (M) Honour `maxConcurrentExecutions`; add workspace cleanup, progress and cancellation
+
+## Phase 3: Make it a credible open-source project
+
+- [ ] (S) LICENSE, SECURITY.md with a threat model, CONTRIBUTING.md, CODE_OF_CONDUCT.md, CHANGELOG.md
+- [ ] (S) package.json: name, author, repository, `bin`, `files`; commit to one package manager
+- [ ] (M) CI on Linux, macOS and Windows across supported Node versions: lint, typecheck, test, build, audit
+- [ ] (M) End-to-end tests using a real MCP client over stdio
+- [ ] (M) Fixture projects with known defects. Accept: broken fixtures score badly and good ones score well
+- [ ] (M) Fix the Docker build and test it in CI
+- [x] (M) Correct README, setup docs and examples; delete the two summary documents whose claims were wrong (done in Phase 1)
+- [ ] (S) Rewrite docker/README.md once the Docker build is fixed
+- [ ] (S) Issue and PR templates, labelled starter issues, a demo recording
+- [ ] (M) Automated releases to npm with provenance, and a listing in the MCP registry
+
+## Review: Phase 1
+
+### Changes
+- `utils/process.ts`: one runner for every child process, with a short environment allowlist and a timeout that kills the process group
+- `core/languages.ts`: separate compile and run steps per language, without string splitting
+- `core/syntax-checker.ts`: syntax checks that never execute the code
+- `core/fullstack-evaluator.ts`: simulated tests and scores replaced by syntax problems and `not_verified` requirements
+- `prompts.ts`: both advertised prompts now work
+- Parser and analyzer: whole-word matching, whole sentences kept, prose ignored, root-level projects detected
+
+### Decisions
+- `core/test-manager.ts` and its tests were deleted: it only generated tests that always passed, and nothing else used it
+- `evaluate_fullstack_project` has a new response shape; `prdCompliance` and `testSummary` are gone because they were invented
+- `MCP_ENABLE_DOCKER=true` now stops the server from starting, because it previously implied a sandbox that did not exist
+- TypeScript and tsx became runtime dependencies, so TypeScript works without npx downloading packages
+- Minimum Node.js version is 18.19, needed for `node --import`
+- Existing tests changed: assertions on invented values were replaced, and the full-stack tests were rewritten for the new response
+
+### Evidence
+- 72 tests pass, 2 skipped (Java and Rust are not installed locally); lint and typecheck are clean
+- Java and Rust were run and validated in a throwaway `node:22-alpine` container
+- The packed tarball was installed in an empty project and its command answered over stdio
+
+### Known limits
+- Executed code is not isolated: it can read files and use the network until the Phase 2 container work is done
+- 3 production vulnerabilities remain (MCP SDK, zod, uuid); the first two need the Phase 2 SDK upgrade
+- Output size is not limited, and tool inputs are not validated against their schemas
+- Windows was not tested
+- The Docker image build was not touched or tested

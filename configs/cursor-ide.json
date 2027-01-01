@@ -1,10 +1,9 @@
 {
   "mcpServers": {
-    "test-suite": {
+    "proofrun": {
       "command": "node",
-      "args": ["dist/server.js"],
+      "args": ["/absolute/path/to/this/repo/dist/server.js"],
       "env": {
-        "NODE_ENV": "development",
         "MCP_LOG_LEVEL": "info"
       }
     }

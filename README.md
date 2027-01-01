@@ -1,255 +1,101 @@
-# MCP Code Evaluator Server
+# proofrun-mcp
 
-A robust Model Context Protocol (MCP) server for evaluating AI-generated code with comprehensive testing, performance metrics, and IDE integration.
+An MCP server that lets an AI assistant run tests against code it has written, and check the structure and syntax of a project.
 
-## Features
+> **Early development. There is no sandbox yet.** `run_tests` executes code directly on your machine with your user's permissions. Only use it with code you trust. Running code in a container is the next milestone.
 
-- ✅ **Secure Code Execution**: Native process execution with optional Docker sandboxing
-- ✅ **Multi-Language Support**: JavaScript, TypeScript, Python, Java, Go, Rust, C/C++
-- ✅ **Comprehensive Testing**: Automated test generation and execution
-- ✅ **Performance Metrics**: Detailed execution time, memory usage, and quality metrics
-- ✅ **IDE Integration**: First-class support for Cursor, Claude Desktop, and other AI-enabled IDEs
-- ✅ **Real-time Reporting**: Live test execution results and detailed reports
+## What works today
 
-## Quick Start
+- Run test programs in JavaScript, TypeScript, Python, Java, Go, Rust, C and C++
+- Check a snippet's syntax without running it
+- Detect a project's frontend, backend and database
+- Check the syntax of a project's JavaScript, TypeScript, JSON and Python files
+- Extract requirements from a product requirements document (PRD)
 
-### Installation
+Requirements are listed as `not_verified`, because the server does not run your project yet. Verifying them with evidence is the goal; see [tasks/open-source-readiness.md](tasks/open-source-readiness.md).
+
+## Install
+
+Requires Node.js 18.19 or later, plus the toolchain of each language you want to run (`python3`, `java`, `go`, `rustc`, `gcc`, `g++`). JavaScript and TypeScript need nothing extra.
 
 ```bash
 npm install
 npm run build
 ```
 
-### Development
+Add the server to your MCP client's configuration:
 
-```bash
-npm run dev
-```
-
-### Production
-
-```bash
-npm start
-```
-
-## IDE Integration
-
-### Cursor IDE
-
-1. Copy the configuration from `configs/cursor-ide.json`
-2. Add to your Cursor IDE MCP settings
-3. Restart Cursor IDE
-4. The code evaluator will be available as MCP tools
-
-### Claude Desktop
-
-1. Update the path in `configs/claude-desktop.json` to match your installation
-2. Add the configuration to your Claude Desktop settings
-3. Restart Claude Desktop
-
-### Other IDEs
-
-For IDEs that support HTTP/WebSocket connections, you can use the REST API endpoints:
-
-- `POST /api/submit` - Submit code for evaluation
-- `POST /api/test` - Run tests
-- `GET /api/results/:id` - Get results
-
-## MCP Tools Available
-
-### `submit_code`
-Submit code files for evaluation:
 ```json
 {
-  "files": [
-    {
-      "path": "main.js",
-      "content": "console.log('Hello World');",
-      "language": "javascript"
+  "mcpServers": {
+    "proofrun": {
+      "command": "node",
+      "args": ["/absolute/path/to/this/repo/dist/server.js"]
     }
-  ],
-  "metadata": {
-    "description": "Simple hello world program",
-    "requirements": "Should print 'Hello World' to console"
   }
 }
 ```
 
-### `run_tests`
-Execute tests on submitted code:
+The server communicates over stdio only. Logs go to stderr.
+
+## Tools
+
+| Tool | Runs code? | Purpose |
+|---|---|---|
+| `submit_code` | No | Save files to a workspace and return a `submissionId` |
+| `run_tests` | **Yes** | Run test programs inside that workspace |
+| `get_results` | No | Return past results, success rate and timings |
+| `validate_code` | No | Check one snippet's syntax |
+| `analyze_project_structure` | No | Detect frameworks, database, tests and docs |
+| `evaluate_fullstack_project` | No | Structure, syntax problems and the list of PRD requirements |
+
+A test passes when its program exits with code 0. In JavaScript use `node:assert`: a failing `console.assert` prints a message but still exits with 0.
+
 ```json
 {
-  "submissionId": "uuid-here",
+  "submissionId": "id returned by submit_code",
   "testCases": [
     {
-      "name": "Hello World Test",
-      "testCode": "console.log('Testing...');",
-      "language": "javascript"
+      "name": "adds numbers",
+      "language": "javascript",
+      "testCode": "require('node:assert').equal(require('./add')(1, 2), 3)",
+      "timeout": 5000
     }
   ]
 }
 ```
 
-### `get_results`
-Retrieve execution results and metrics:
-```json
-{
-  "submissionId": "uuid-here"
-}
-```
-
-### `validate_code`
-Validate code syntax:
-```json
-{
-  "code": "console.log('Hello');",
-  "language": "javascript"
-}
-```
-
-## MCP Resources
-
-- `code://submissions` - List all code submissions
-- `code://results` - All test execution results
-- `code://metrics` - Performance and quality metrics
+The server also provides the resources `code://submissions`, `code://results` and `code://metrics`, and the prompts `generate_tests` and `code_review`.
 
 ## Configuration
 
-Set environment variables to customize behavior:
+Set these as environment variables in your MCP client's configuration.
 
-```bash
-# Server configuration
-export MCP_PORT=3000
-export MCP_HOST=localhost
-export MCP_LOG_LEVEL=info
-
-# Execution settings
-export MCP_TIMEOUT=30000
-export MCP_WORKSPACE=/tmp/mcp-evaluator
-export MCP_ENABLE_DOCKER=false
-```
-
-## Supported Languages
-
-| Language   | Execution | Validation | Test Generation |
-|-----------|-----------|------------|-----------------|
-| JavaScript | ✅        | ✅         | ✅              |
-| TypeScript | ✅        | ✅         | ✅              |
-| Python     | ✅        | ✅         | ✅              |
-| Java       | ✅        | ✅         | ⚠️              |
-| Go         | ✅        | ✅         | ⚠️              |
-| Rust       | ✅        | ✅         | ⚠️              |
-| C/C++      | ✅        | ⚠️         | ⚠️              |
-
-## Example Usage
-
-### Basic Code Evaluation
-
-```typescript
-// Submit code through MCP tool
-const submission = await mcpClient.callTool('submit_code', {
-  files: [{
-    path: 'fibonacci.js',
-    content: `
-      function fibonacci(n) {
-        if (n <= 1) return n;
-        return fibonacci(n - 1) + fibonacci(n - 2);
-      }
-      module.exports = fibonacci;
-    `,
-    language: 'javascript'
-  }],
-  metadata: {
-    description: 'Fibonacci sequence generator',
-    requirements: 'Should return correct fibonacci numbers'
-  }
-});
-
-// Run tests
-const testResults = await mcpClient.callTool('run_tests', {
-  submissionId: submission.submissionId,
-  testCases: [{
-    name: 'Fibonacci Test',
-    testCode: `
-      const fib = require('./fibonacci');
-      console.assert(fib(0) === 0, 'fib(0) should be 0');
-      console.assert(fib(1) === 1, 'fib(1) should be 1');
-      console.assert(fib(5) === 5, 'fib(5) should be 5');
-      console.log('All fibonacci tests passed!');
-    `,
-    language: 'javascript'
-  }]
-});
-
-// Get comprehensive results
-const results = await mcpClient.callTool('get_results', {
-  submissionId: submission.submissionId
-});
-```
-
-## Architecture
-
-```
-┌─────────────────┐    ┌──────────────────┐    ┌─────────────────┐
-│   IDE Client    │◄──►│   MCP Server     │◄──►│  Code Executor  │
-│  (Cursor, etc.) │    │  (JSON-RPC 2.0)  │    │   (Native/Docker)│
-└─────────────────┘    └──────────────────┘    └─────────────────┘
-                              │
-                              ▼
-                       ┌──────────────────┐
-                       │  Test Manager    │
-                       │  Metrics Collector│
-                       │  Report Generator │
-                       └──────────────────┘
-```
+| Variable | Default | Meaning |
+|---|---|---|
+| `MCP_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `MCP_TIMEOUT` | `30000` | Default time limit for each compile or run step, in milliseconds |
+| `MCP_WORKSPACE` | `mcp-test-suite` in the system temp directory | Where submitted files are written |
 
 ## Security
 
-- **Process Isolation**: Each code execution runs in isolated processes
-- **Resource Limits**: Configurable CPU, memory, and time limits
-- **Sandboxing**: Optional Docker container execution
-- **Workspace Cleanup**: Automatic cleanup of temporary files
+- File paths that leave the submission directory are rejected.
+- Executed code receives a short list of environment variables, not the server's full environment.
+- A test that exceeds its time limit is killed along with its child processes.
+
+None of this is isolation: executed code can still read your files and use the network. `MCP_ENABLE_DOCKER=true` makes the server refuse to start, because container execution does not exist yet.
 
 ## Development
 
-### Project Structure
-
-```
-src/
-├── server.ts              # Main MCP server
-├── types/                 # TypeScript type definitions
-├── core/
-│   ├── evaluator.ts       # Code evaluation engine
-│   ├── test-manager.ts    # Test case management
-│   └── metrics.ts         # Performance metrics
-├── config/
-│   └── server.ts          # Server configuration
-└── utils/
-    └── logger.ts          # Logging utilities
-```
-
-### Testing
-
 ```bash
+npm run dev
 npm test
-```
-
-### Linting
-
-```bash
 npm run lint
 npm run typecheck
 ```
 
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests for new functionality
-5. Run the test suite
-6. Submit a pull request
+Java, Rust, Go, C and C++ tests are skipped when the toolchain is not installed.
 
 ## License
 
-MIT License - see LICENSE file for details
+MIT

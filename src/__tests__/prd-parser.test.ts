@@ -170,6 +170,20 @@ describe('PRDParser', () => {
       expect(timeReq?.acceptance.some(a => a.includes('3 seconds'))).toBe(true);
     });
 
+    it('keeps whole sentences and ignores prose', () => {
+      const { requirements } = parser.parsePRD(
+        '# Shop\n## Requirements\nThis section was written by the platform team.\nThe cart must keep its items.'
+      );
+      expect(requirements.map(r => r.description)).toEqual(['The cart must keep its items.']);
+    });
+
+    it('matches whole words when classifying', () => {
+      const { requirements } = parser.parsePRD(
+        '# P\n## Backend Requirements\n- Widgets must perform well on the platform\n- Users should see updates together'
+      );
+      expect(requirements.map(r => [r.category, r.type])).toEqual([['backend', 'general'], ['backend', 'general']]);
+    });
+
     it('should handle malformed PRD gracefully', () => {
       const prdContent = `
 This is not a properly formatted PRD.

@@ -1,8 +1,8 @@
 # proofrun-mcp
 
-An MCP server that lets an AI assistant run tests against code it has written, and check the structure and syntax of a project.
+An MCP server that lets an AI assistant run a project's tests in a sandbox, and show which product requirements those tests prove.
 
-> **Early development.** Code runs in locked-down containers, but the server cannot verify requirements yet.
+> **Early development.** Tested with Docker Desktop on macOS only.
 
 ## What works today
 
@@ -11,9 +11,9 @@ An MCP server that lets an AI assistant run tests against code it has written, a
 - Check a snippet's syntax without running it
 - Detect a project's frontend, backend and database
 - Check the syntax of a project's JavaScript, TypeScript, JSON and Python files
-- Extract requirements from a product requirements document (PRD)
+- Check the requirements in a product requirements document (PRD) against tests that really ran
 
-Requirements are listed as `not_verified`, because test results are not linked to requirements yet. That is the next step; see [tasks/open-source-readiness.md](tasks/open-source-readiness.md).
+Planned work is listed in [tasks/open-source-readiness.md](tasks/open-source-readiness.md).
 
 ## Install
 
@@ -48,6 +48,7 @@ The server communicates over stdio only. Logs go to stderr.
 |---|---|---|
 | `run_project` | **Yes** | Install and test a project folder on this machine |
 | `get_project_run` | No | Progress or result of `run_project` |
+| `verify_requirements` | No | Mark each PRD requirement verified, failed or not verified |
 | `submit_code` | No | Save files to a workspace and return a `submissionId` |
 | `run_tests` | **Yes** | Run test programs inside that workspace |
 | `get_results` | No | Return past results, success rate and timings |
@@ -62,6 +63,25 @@ Give `run_project` the absolute path of a folder that contains `package.json`, `
 Long runs return `status: "running"` and a `runId`; call `get_project_run` until it finishes. Individual test results are available for Jest, Vitest, pytest, `go test` and `cargo test`. Other runners report only pass or fail.
 
 Projects run in the standard image for their language, so tests that need a database, a browser or another language's tools will fail.
+
+### Verifying requirements
+
+The `verify_prd` prompt walks an assistant through these steps:
+
+1. Run the project with `run_project`. For a project in several folders, run each one.
+2. Call `get_project_run` with `includeTests: true` to list every test by name.
+3. Call `verify_requirements` with the PRD and the run IDs to list the requirement IDs.
+4. Call it again, citing the tests that prove each requirement.
+
+| Cited tests | Requirement |
+|---|---|
+| All passed | `verified` |
+| At least one failed | `failed` |
+| None cited, or one was skipped or not found | `not_verified` |
+
+The server checks that the cited tests exist and passed in a real run. **It cannot judge whether a test really covers a requirement.** Every result names its tests so that a person can, and `reusedTests` lists tests cited for more than one requirement.
+
+Requirements are read from list items, and from sentences containing must, should, will or shall, under Markdown headings. An ID depends on the requirement's text, so editing a requirement discards its old evidence.
 
 ### Running snippets
 

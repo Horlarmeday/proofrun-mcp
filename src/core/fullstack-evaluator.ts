@@ -2,9 +2,10 @@ import { PRDRequirement, ProjectEvaluation, ProjectFile, ProjectStructure, Requi
 import { Logger } from '../utils/logger.js';
 import { PRDParser } from './prd-parser.js';
 import { ProjectAnalyzer } from './project-analyzer.js';
+import { summarizeRequirements } from './requirement-verifier.js';
 import { checkProjectSyntax } from './syntax-checker.js';
 
-const NOT_VERIFIED_REASON = 'This version checks syntax and structure only. It does not run the project, so it has no evidence for this requirement.';
+const NOT_VERIFIED_REASON = 'This tool does not run the project. Use run_project, then verify_requirements.';
 
 export class FullStackEvaluator {
   private projectAnalyzer: ProjectAnalyzer;
@@ -29,7 +30,6 @@ export class FullStackEvaluator {
     const requirements = prdContent
       ? this.prdParser.parsePRD(prdContent).requirements.map(requirement => this.assess(requirement))
       : [];
-    const count = (status: RequirementResult['status']) => requirements.filter(r => r.status === status).length;
 
     this.logger.info('Project evaluation complete', {
       evaluationId,
@@ -42,18 +42,13 @@ export class FullStackEvaluator {
       projectStructure,
       syntax,
       requirements,
-      requirementSummary: {
-        total: requirements.length,
-        verified: count('verified'),
-        failed: count('failed'),
-        notVerified: count('not_verified')
-      },
+      requirementSummary: summarizeRequirements(requirements),
       recommendations: this.recommend(projectStructure, syntax, requirements)
     };
   }
 
   private assess(requirement: PRDRequirement): RequirementResult {
-    return { ...requirement, status: 'not_verified', reason: NOT_VERIFIED_REASON };
+    return { ...requirement, status: 'not_verified', reason: NOT_VERIFIED_REASON, evidence: [] };
   }
 
   private recommend(structure: ProjectStructure, syntax: SyntaxReport, requirements: RequirementResult[]): string[] {

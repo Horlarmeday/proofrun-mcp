@@ -8,7 +8,9 @@ import { loadConfig } from './config/server.js';
 import { CodeEvaluator } from './core/evaluator.js';
 import { FullStackEvaluator } from './core/fullstack-evaluator.js';
 import { MetricsCollector } from './core/metrics.js';
-import { ProjectRun, ProjectRunner } from './core/project-runner.js';
+import { PRDParser } from './core/prd-parser.js';
+import { ProjectRun, ProjectRunner, runSucceeded } from './core/project-runner.js';
+import { summarizeRequirements, verifyRequirements } from './core/requirement-verifier.js';
 import { Sandbox } from './core/sandbox.js';
 import { registerPrompts } from './prompts.js';
 import * as schemas from './schemas.js';
@@ -26,7 +28,7 @@ function structured(payload: object): CallToolResult {
   return { content: [{ type: 'text', text }], structuredContent: JSON.parse(text) };
 }
 
-function describeRun(run: ProjectRun): CallToolResult {
+function describeRun(run: ProjectRun, includeTests = false): CallToolResult {
   const { runId, status, error, ecosystem, withheldFiles, steps, tests } = run;
   const count = (wanted: string) => tests?.filter(test => test.status === wanted).length ?? 0;
   return structured({
@@ -34,7 +36,7 @@ function describeRun(run: ProjectRun): CallToolResult {
     status,
     error,
     ecosystem,
-    success: status === 'running' ? null : status === 'finished' && steps.every(step => step.status === 'passed'),
+    success: status === 'running' ? null : runSucceeded(run),
     withheldFiles,
     steps,
     tests: tests && {
@@ -45,7 +47,8 @@ function describeRun(run: ProjectRun): CallToolResult {
       failures: tests
         .filter(test => test.status === 'failed')
         .slice(0, MAX_FAILURES)
-        .map(({ name, file, message }) => ({ name, file, message: message?.slice(0, MAX_FAILURE_LENGTH) }))
+        .map(({ name, file, message }) => ({ name, file, message: message?.slice(0, MAX_FAILURE_LENGTH) })),
+      ...(includeTests ? { all: tests.map(({ name, file, status }) => ({ name, file, status })) } : {})
     }
   });
 }
@@ -59,6 +62,7 @@ function createServer(): McpServer {
   const sandbox = new Sandbox(config.maxConcurrentExecutions);
   const evaluator = new CodeEvaluator(config, logger, sandbox);
   const projectRunner = new ProjectRunner(sandbox, logger);
+  const prdParser = new PRDParser(logger);
   const projectEvaluator = new FullStackEvaluator(logger);
   const metricsCollector = new MetricsCollector();
   const server = new McpServer({ name: 'proofrun-mcp', version: '1.0.0' });
@@ -126,10 +130,25 @@ function createServer(): McpServer {
     inputSchema: schemas.getProjectRun.input,
     outputSchema: schemas.getProjectRun.output,
     annotations: READ_ONLY
-  }, async ({ runId }) => describeRun(await projectRunner.wait(runId, MAX_WAIT_MS)));
+  }, async ({ runId, includeTests }) => describeRun(await projectRunner.wait(runId, MAX_WAIT_MS), includeTests));
+
+  server.registerTool('verify_requirements', {
+    description: 'Check PRD requirements against tests that really ran. First call it without evidence to list requirement IDs, and call get_project_run with includeTests to list tests. Then cite, for each requirement, only tests that would fail if the requirement were not met. Leave a requirement out if no test covers it. A requirement is verified only when every cited test passed.',
+    inputSchema: schemas.verifyRequirements.input,
+    outputSchema: schemas.verifyRequirements.output,
+    annotations: READ_ONLY
+  }, async ({ prd, runIds, evidence }) => {
+    const { requirements } = prdParser.parsePRD(prd);
+    if (requirements.length === 0) {
+      throw new Error('No requirements were found. Write them as list items, or as sentences with must, should, will or shall, under a Markdown heading.');
+    }
+    const runs = Array.from(new Set(runIds), runId => projectRunner.get(runId));
+    const report = verifyRequirements(requirements, evidence ?? [], runs);
+    return structured({ ...report, requirementSummary: summarizeRequirements(report.requirements) });
+  });
 
   server.registerTool('evaluate_fullstack_project', {
-    description: 'Detect the project structure, check file syntax and list the PRD requirements. It does not run the project, so requirements are reported as not_verified.',
+    description: 'Detect the project structure, check file syntax and list the PRD requirements. It does not run the project, so requirements are reported as not_verified; use run_project and verify_requirements to check them.',
     inputSchema: schemas.evaluateProject.input,
     outputSchema: schemas.evaluateProject.output,
     annotations: READ_ONLY

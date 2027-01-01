@@ -107,7 +107,7 @@ describe('MCP server over stdio', () => {
 
   it('describes the inputs and outputs of every tool', async () => {
     const { result } = await request('tools/list');
-    expect(result.tools).toHaveLength(8);
+    expect(result.tools).toHaveLength(9);
     for (const tool of result.tools) {
       expect(tool.inputSchema.required.length).toBeGreaterThan(0);
       expect(tool.outputSchema.type).toBe('object');
@@ -118,7 +118,7 @@ describe('MCP server over stdio', () => {
     const { result } = await request('prompts/list');
     expect(result.prompts.length).toBeGreaterThan(0);
     for (const prompt of result.prompts) {
-      const response = await request('prompts/get', { name: prompt.name, arguments: { code: 'let marker;' } });
+      const response = await request('prompts/get', { name: prompt.name, arguments: { code: 'let marker;', path: '/project', prd: 'let marker;' } });
       expect(response.result.messages[0].content.text).toContain('let marker;');
     }
     expect((await request('prompts/get', { name: 'code_review', arguments: {} })).error.code).toBe(-32602);
@@ -132,6 +132,34 @@ describe('MCP server over stdio', () => {
     expect(body.requirementSummary).toEqual({ total: 1, verified: 0, failed: 0, notVerified: 1 });
     expect(body.syntax.problems).toHaveLength(1);
   });
+
+  const goImage = getLanguage('go').image.name;
+  (spawnSync('docker', ['image', 'inspect', goImage]).status === 0 ? it : it.skip)('verifies requirements against a real project run', async () => {
+    const project = path.join(workspace, 'project');
+    await fs.outputFile(path.join(project, 'go.mod'), 'module example\n\ngo 1.25\n');
+    await fs.outputFile(path.join(project, 'a_test.go'), [
+      'package example', 'import "testing"',
+      'func TestSaved(t *testing.T) {}', 'func TestLogged(t *testing.T) { t.Fatal("not logged") }'
+    ].join('\n'));
+    const prd = '# Shop\n## Backend\n- Orders must be saved\n- Refunds must be logged\n- Totals must be rounded';
+
+    const { body: { runId } } = await call('run_project', { path: project });
+    const { body: run } = await call('get_project_run', { runId, includeTests: true });
+    expect(run.tests.all.map((test: { name: string }) => test.name)).toEqual(['TestSaved', 'TestLogged']);
+
+    const { body: listed } = await call('verify_requirements', { prd, runIds: [runId] });
+    expect(listed.requirementSummary).toEqual({ total: 3, verified: 0, failed: 0, notVerified: 3 });
+    const [saved, logged] = listed.requirements;
+    const { body: report } = await call('verify_requirements', {
+      prd,
+      runIds: [runId],
+      evidence: [
+        { requirementId: saved.id, tests: [{ name: 'TestSaved' }] },
+        { requirementId: logged.id, tests: [{ name: 'TestLogged' }] }
+      ]
+    });
+    expect(report.requirements.map((r: { status: string }) => r.status)).toEqual(['verified', 'failed', 'not_verified']);
+  }, 90000);
 
   it('writes only protocol messages to stdout', () => {
     expect(strayLines).toEqual([]);

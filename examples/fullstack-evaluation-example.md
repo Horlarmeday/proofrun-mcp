@@ -84,7 +84,7 @@ ecommerce-platform/
 
 ### Step 2: Response format
 
-The values below are illustrative. Requirements are always `not_verified` in this version, because the server does not run the project.
+The values below are illustrative. This tool does not run the project, so its requirements are always `not_verified`. Use `run_project` and `verify_requirements` to check them.
 
 ```json
 {
@@ -109,7 +109,7 @@ The values below are illustrative. Requirements are always `not_verified` in thi
       "category": "backend",
       "type": "api-endpoint",
       "status": "not_verified",
-      "reason": "This version checks syntax and structure only. ..."
+      "reason": "This tool does not run the project. Use run_project, then verify_requirements."
     }
   ],
   "requirementSummary": {
@@ -254,7 +254,7 @@ Last Updated: 2024-09-15
 
 ### Using with Complex PRD
 
-The server lists each requirement with its category, type and priority. It does not verify them yet.
+The server lists each requirement with its category, type and priority. To check them, follow "Verifying requirements" in the README.
 
 ## Integration with Development Workflow
 

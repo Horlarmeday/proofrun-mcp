@@ -70,9 +70,17 @@ export interface SyntaxReport {
   unchecked: string[];
 }
 
+export interface RequirementEvidence {
+  name: string;
+  file?: string;
+  runId?: string;
+  status: 'passed' | 'failed' | 'skipped' | 'not_found';
+}
+
 export interface RequirementResult extends PRDRequirement {
   status: 'verified' | 'failed' | 'not_verified';
   reason: string;
+  evidence: RequirementEvidence[];
 }
 
 export interface ProjectEvaluation {

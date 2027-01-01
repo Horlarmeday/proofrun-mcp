@@ -177,6 +177,16 @@ describe('PRDParser', () => {
       expect(requirements.map(r => r.description)).toEqual(['The cart must keep its items.']);
     });
 
+    it('gives each requirement an ID that changes only with its own text', () => {
+      const ids = (...lines: string[]) =>
+        parser.parsePRD(['# P', '## Backend', ...lines].join('\n')).requirements.map(r => r.id);
+      const [first, second] = ids('- Must log in', '- Must log out');
+      expect(first).toMatch(/^REQ-[0-9a-f]{8}$/);
+      expect(ids('- New rule must apply', '- Must  log out', '- Must log in').slice(1)).toEqual([second, first]);
+      expect(ids('- Must log in with SSO')).not.toContain(first);
+      expect(ids('- Must log in', '- Must log in')).toEqual([first, `${first}-2`]);
+    });
+
     it('matches whole words when classifying', () => {
       const { requirements } = parser.parsePRD(
         '# P\n## Backend Requirements\n- Widgets must perform well on the platform\n- Users should see updates together'

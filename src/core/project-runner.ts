@@ -31,6 +31,7 @@ export interface ProjectRun {
   path: string;
   status: 'running' | 'finished' | 'error';
   error?: string;
+  finishedAt?: string;
   ecosystem: ProjectPlan['ecosystem'];
   withheldFiles: string[];
   steps: StepResult[];
@@ -41,6 +42,9 @@ function lastPart(output: string): string {
   const text = stripVTControlCharacters(output);
   return text.length > MAX_STEP_OUTPUT ? `[earlier output omitted]\n${text.slice(-MAX_STEP_OUTPUT)}` : text;
 }
+
+export const runSucceeded = (run: ProjectRun) =>
+  run.status === 'finished' && run.steps.every(step => step.status === 'passed');
 
 export class ProjectRunner {
   private runs = new Map<string, { run: ProjectRun; done: Promise<void> }>();
@@ -77,14 +81,23 @@ export class ProjectRunner {
         run.error = error instanceof Error ? error.message : String(error);
         this.logger.error('Project run failed', { runId: run.runId, error: run.error });
       }
-    );
+    ).then(() => { run.finishedAt = new Date().toISOString(); });
     this.runs.set(run.runId, { run, done });
     return run.runId;
   }
 
-  async wait(runId: string, maxWaitMs: number): Promise<ProjectRun> {
+  get(runId: string): ProjectRun {
+    return this.requireRun(runId).run;
+  }
+
+  private requireRun(runId: string): { run: ProjectRun; done: Promise<void> } {
     const entry = this.runs.get(runId);
     if (!entry) throw new Error(`Project run not found: ${runId}`);
+    return entry;
+  }
+
+  async wait(runId: string, maxWaitMs: number): Promise<ProjectRun> {
+    const entry = this.requireRun(runId);
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
       entry.done,

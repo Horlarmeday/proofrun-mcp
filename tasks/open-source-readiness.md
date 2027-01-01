@@ -34,7 +34,7 @@ Complexity: S = small, M = medium, L = large.
 - [x] (L) Detect and run the project's real install, build, lint and test commands; parse framework results
 - [ ] (M) Report test coverage
 - [x] (L) Container sandbox: no network by default, CPU, memory, process and output limits, whole-process-tree timeout
-- [ ] (L) PRD compliance with evidence: each requirement is verified, failed or not verified, and links to the test or code behind it
+- [x] (L) PRD compliance with evidence: each requirement is verified, failed or not verified, and links to the test or code behind it
 - [ ] (M) Parse manifests for framework detection instead of substring matching
 - [x] (S) Honour `maxConcurrentExecutions`
 - [ ] (M) Add workspace cleanup, progress and cancellation
@@ -51,6 +51,30 @@ Complexity: S = small, M = medium, L = large.
 - [ ] (S) Rewrite docker/README.md once the Docker build is fixed
 - [ ] (S) Issue and PR templates, labelled starter issues, a demo recording
 - [ ] (M) Automated releases to npm with provenance, and a listing in the MCP registry
+
+## Review: requirement verification
+
+### Changes
+- `core/requirement-verifier.ts` and the `verify_requirements` tool: link requirements to tests from real runs
+- `verify_prd` prompt: guides an assistant through the workflow
+- `get_project_run` can list every test by name
+- Requirement IDs are derived from the requirement's text instead of being random
+
+### Decisions
+- The assistant cites the tests and the server checks them (approved by the owner). The server never guesses a link
+- One failed test fails the requirement; a skipped or missing test leaves it not verified
+- There is no percentage score: counts and named tests only
+
+### Evidence
+- All 118 tests pass with every language image installed; lint and typecheck are clean
+- A shop with a Jest frontend and a pytest backend was checked against one PRD through the official MCP client: a planted bug was reported as failed and an invented test name as not verified
+- An irrelevant test cited on purpose was accepted as evidence, and appeared in `reusedTests` only because another requirement cited it too
+- yarn projects install and run
+
+### Known limits
+- The server cannot tell whether a cited test really covers the requirement
+- Results are kept in memory, so they are lost when the server stops
+- The PRD reader treats every list item under a heading as a requirement
 
 ## Review: running real projects
 

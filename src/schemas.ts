@@ -23,6 +23,31 @@ const executionResult = z.object({
   timestamp: z.string()
 });
 
+const requirements = z.array(z.object({
+  id: z.string(),
+  type: z.string(),
+  category: z.string(),
+  description: z.string(),
+  acceptance: z.array(z.string()),
+  priority: z.string(),
+  testable: z.boolean(),
+  status: z.enum(['verified', 'failed', 'not_verified']),
+  reason: z.string(),
+  evidence: z.array(z.object({
+    name: z.string(),
+    file: z.string().optional(),
+    runId: z.string().optional(),
+    status: z.enum(['passed', 'failed', 'skipped', 'not_found'])
+  }))
+}));
+
+const requirementSummary = z.object({
+  total: z.number(),
+  verified: z.number(),
+  failed: z.number(),
+  notVerified: z.number()
+});
+
 const name = z.string().nullable();
 
 export const submitCode = {
@@ -84,23 +109,8 @@ export const evaluateProject = {
       problems: z.array(z.object({ path: z.string(), errors: z.array(z.string()) })),
       unchecked: z.array(z.string())
     }),
-    requirements: z.array(z.object({
-      id: z.string(),
-      type: z.string(),
-      category: z.string(),
-      description: z.string(),
-      acceptance: z.array(z.string()),
-      priority: z.string(),
-      testable: z.boolean(),
-      status: z.enum(['verified', 'failed', 'not_verified']),
-      reason: z.string()
-    })),
-    requirementSummary: z.object({
-      total: z.number(),
-      verified: z.number(),
-      failed: z.number(),
-      notVerified: z.number()
-    }),
+    requirements,
+    requirementSummary,
     recommendations: z.array(z.string())
   }
 };
@@ -129,7 +139,12 @@ const projectRunOutput = {
       name: z.string(),
       file: z.string().optional(),
       message: z.string().optional()
-    }))
+    })),
+    all: z.array(z.object({
+      name: z.string(),
+      file: z.string().optional(),
+      status: z.enum(['passed', 'failed', 'skipped'])
+    })).optional().describe('Every test, when includeTests is true')
   }).nullable().describe('Null when no test report could be read')
 };
 
@@ -139,8 +154,35 @@ export const runProject = {
 };
 
 export const getProjectRun = {
-  input: { runId: z.string() },
+  input: {
+    runId: z.string(),
+    includeTests: z.boolean().optional().describe('List every test by name, which verify_requirements needs')
+  },
   output: projectRunOutput
+};
+
+export const verifyRequirements = {
+  input: {
+    prd: z.string().min(1).describe('Product requirements document, in Markdown'),
+    runIds: z.array(z.string()).min(1).describe('Finished run_project runs whose tests are the evidence'),
+    evidence: z.array(z.object({
+      requirementId: z.string(),
+      tests: z.array(z.object({
+        name: z.string().describe('Exact test name from get_project_run'),
+        file: z.string().optional().describe('Needed only when several files have a test with this name')
+      })).min(1)
+    })).optional().describe('Leave out to list the requirements and their IDs')
+  },
+  output: {
+    requirements,
+    requirementSummary,
+    reusedTests: z.array(z.object({
+      name: z.string(),
+      file: z.string().optional(),
+      requirementIds: z.array(z.string())
+    })).describe('Tests cited for more than one requirement, which may be weak evidence'),
+    failedSteps: z.array(z.string()).describe('Build, lint, typecheck or test steps that did not pass in these runs')
+  }
 };
 
 export const analyzeStructure = {

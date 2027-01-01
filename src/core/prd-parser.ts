@@ -1,6 +1,6 @@
 import { PRDDocument, PRDRequirement } from '../types/project.js';
 import { Logger } from '../utils/logger.js';
-import { randomUUID } from 'crypto';
+import { createHash } from 'crypto';
 
 const mentions = (text: string, words: string[]): boolean =>
   new RegExp(`\\b(?:${words.join('|')})s?\\b`, 'i').test(text);
@@ -68,7 +68,18 @@ export class PRDParser {
       requirements.push(...sectionRequirements);
     }
 
-    return requirements;
+    return this.assignIds(requirements);
+  }
+
+  private assignIds(requirements: PRDRequirement[]): PRDRequirement[] {
+    const seen = new Map<string, number>();
+    return requirements.map(requirement => {
+      const text = `${requirement.category}\n${requirement.description.replace(/\s+/g, ' ').toLowerCase()}`;
+      const hash = createHash('sha256').update(text).digest('hex').slice(0, 8);
+      const occurrence = (seen.get(hash) ?? 0) + 1;
+      seen.set(hash, occurrence);
+      return { ...requirement, id: occurrence === 1 ? `REQ-${hash}` : `REQ-${hash}-${occurrence}` };
+    });
   }
 
   private identifySections(lines: string[]): Array<{ type: string; content: string; category: 'frontend' | 'backend' | 'fullstack' }> {
@@ -147,7 +158,7 @@ export class PRDParser {
     const acceptance = this.extractAcceptanceCriteria(description);
 
     return {
-      id: randomUUID(),
+      id: '',
       type,
       category,
       description: description.trim(),

@@ -11,14 +11,13 @@ export class CodeEvaluator {
   private submissions = new Map<string, CodeSubmission>();
   private results = new Map<string, ExecutionResult[]>();
   private workspaceDir: string;
-  private sandbox: Sandbox;
 
   constructor(
     private config: ServerConfig,
-    private logger: Logger
+    private logger: Logger,
+    private sandbox = new Sandbox(config.maxConcurrentExecutions)
   ) {
     this.workspaceDir = path.resolve(config.workspaceDir);
-    this.sandbox = new Sandbox(config.maxConcurrentExecutions);
   }
 
   async submitCode(submission: Pick<CodeSubmission, 'files' | 'metadata'>): Promise<CodeSubmission> {

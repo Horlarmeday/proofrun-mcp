@@ -105,6 +105,44 @@ export const evaluateProject = {
   }
 };
 
+const projectRunOutput = {
+  runId: z.string(),
+  status: z.enum(['running', 'finished', 'error']).describe('Call get_project_run while this is running'),
+  error: z.string().optional(),
+  ecosystem: z.string(),
+  success: z.boolean().nullable().describe('True when every step passed; null while running'),
+  withheldFiles: z.array(z.string()).describe('Files that look like secrets and were not copied into the sandbox'),
+  steps: z.array(z.object({
+    name: z.string(),
+    command: z.string(),
+    status: z.enum(['passed', 'failed', 'timeout', 'out_of_memory', 'skipped']),
+    exitCode: z.number().optional(),
+    durationMs: z.number(),
+    output: z.string()
+  })),
+  tests: z.object({
+    total: z.number(),
+    passed: z.number(),
+    failed: z.number(),
+    skipped: z.number(),
+    failures: z.array(z.object({
+      name: z.string(),
+      file: z.string().optional(),
+      message: z.string().optional()
+    }))
+  }).nullable().describe('Null when no test report could be read')
+};
+
+export const runProject = {
+  input: { path: z.string().min(1).describe('Absolute path of the project folder') },
+  output: projectRunOutput
+};
+
+export const getProjectRun = {
+  input: { runId: z.string() },
+  output: projectRunOutput
+};
+
 export const analyzeStructure = {
   input: { files },
   output: {

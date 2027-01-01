@@ -30,8 +30,9 @@ Complexity: S = small, M = medium, L = large.
 ## Phase 2: Make it useful
 
 - [x] (M) Upgrade the MCP SDK from 0.5.0 to 1.x with validated tool inputs and structured output
-- [ ] (L) Accept a local project path, so clients do not have to send every file's content
-- [ ] (L) Detect and run the project's real install, build, lint and test commands; parse framework results and coverage
+- [x] (L) Accept a local project path, so clients do not have to send every file's content
+- [x] (L) Detect and run the project's real install, build, lint and test commands; parse framework results
+- [ ] (M) Report test coverage
 - [x] (L) Container sandbox: no network by default, CPU, memory, process and output limits, whole-process-tree timeout
 - [ ] (L) PRD compliance with evidence: each requirement is verified, failed or not verified, and links to the test or code behind it
 - [ ] (M) Parse manifests for framework detection instead of substring matching
@@ -51,7 +52,34 @@ Complexity: S = small, M = medium, L = large.
 - [ ] (S) Issue and PR templates, labelled starter issues, a demo recording
 - [ ] (M) Automated releases to npm with provenance, and a listing in the MCP registry
 
-## Review: Phase 2 so far (SDK upgrade and sandbox)
+## Review: running real projects
+
+### Changes
+- `core/project-files.ts`: lists files through git, and withholds files that look like secrets
+- `core/project-plan.ts`: detects Node.js, Python, Go and Rust projects and their commands
+- `core/project-runner.ts`: runs each step in its own container on a shared temporary volume
+- `core/test-reports.ts`: reads individual results from Jest, Vitest, pytest, `go test` and `cargo test`
+- New tools `run_project` and `get_project_run`
+
+### Decisions
+- Network access during install only (approved by the owner)
+- Tool calls return within 45 seconds with a run ID, because many clients time out after 60
+- Temporary volumes carry an expiry time, and the next run removes any left behind by a crash
+
+### Evidence
+- All 108 tests pass with every language image installed; lint and typecheck are clean
+- Sample projects using npm, pnpm, pip, Go modules and Cargo ran with real dependencies, and their deliberate failures were reported by test name
+- A probe project confirmed the network is on during install and off during tests
+- The official MCP client completed a run longer than 45 seconds through get_project_run
+
+### Known limits
+- Install scripts can reach the local network as well as the internet
+- Secrets are recognised by file name only
+- Disk usage is not limited
+- Services such as databases and browsers are not available
+- Java projects are not supported yet
+
+## Review: SDK upgrade and sandbox
 
 ### Changes
 - `core/sandbox.ts`: one throwaway Docker container per test, with no network, a read-only system, an unprivileged user, and limits on memory, CPU, processes, time and output

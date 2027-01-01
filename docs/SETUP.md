@@ -114,6 +114,8 @@ If using VS Code with an MCP extension:
 
 After integration, you should see these tools available in your IDE:
 
+- `run_project` - Install and test a local project in a container
+- `get_project_run` - Get the progress or result of a project run
 - `submit_code` - Submit code for evaluation
 - `run_tests` - Execute tests on code
 - `get_results` - Get execution results

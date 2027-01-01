@@ -8,17 +8,46 @@ import { loadConfig } from './config/server.js';
 import { CodeEvaluator } from './core/evaluator.js';
 import { FullStackEvaluator } from './core/fullstack-evaluator.js';
 import { MetricsCollector } from './core/metrics.js';
+import { ProjectRun, ProjectRunner } from './core/project-runner.js';
+import { Sandbox } from './core/sandbox.js';
 import { registerPrompts } from './prompts.js';
 import * as schemas from './schemas.js';
 import { setup } from './setup.js';
 import { ProjectFile } from './types/index.js';
 import { Logger } from './utils/logger.js';
 
+const MAX_WAIT_MS = 45000;
+const MAX_FAILURES = 25;
+const MAX_FAILURE_LENGTH = 1500;
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false };
 
 function structured(payload: object): CallToolResult {
   const text = JSON.stringify(payload, null, 2);
   return { content: [{ type: 'text', text }], structuredContent: JSON.parse(text) };
+}
+
+function describeRun(run: ProjectRun): CallToolResult {
+  const { runId, status, error, ecosystem, withheldFiles, steps, tests } = run;
+  const count = (wanted: string) => tests?.filter(test => test.status === wanted).length ?? 0;
+  return structured({
+    runId,
+    status,
+    error,
+    ecosystem,
+    success: status === 'running' ? null : status === 'finished' && steps.every(step => step.status === 'passed'),
+    withheldFiles,
+    steps,
+    tests: tests && {
+      total: tests.length,
+      passed: count('passed'),
+      failed: count('failed'),
+      skipped: count('skipped'),
+      failures: tests
+        .filter(test => test.status === 'failed')
+        .slice(0, MAX_FAILURES)
+        .map(({ name, file, message }) => ({ name, file, message: message?.slice(0, MAX_FAILURE_LENGTH) }))
+    }
+  });
 }
 
 const withLanguage = (files: Array<{ path: string; content: string; language?: string }>): ProjectFile[] =>
@@ -27,7 +56,9 @@ const withLanguage = (files: Array<{ path: string; content: string; language?: s
 function createServer(): McpServer {
   const config = loadConfig();
   const logger = new Logger(config.logLevel);
-  const evaluator = new CodeEvaluator(config, logger);
+  const sandbox = new Sandbox(config.maxConcurrentExecutions);
+  const evaluator = new CodeEvaluator(config, logger, sandbox);
+  const projectRunner = new ProjectRunner(sandbox, logger);
   const projectEvaluator = new FullStackEvaluator(logger);
   const metricsCollector = new MetricsCollector();
   const server = new McpServer({ name: 'proofrun-mcp', version: '1.0.0' });
@@ -82,6 +113,20 @@ function createServer(): McpServer {
     outputSchema: schemas.validateCode.output,
     annotations: READ_ONLY
   }, async ({ code, language }) => structured(await evaluator.validateCode(code, language)));
+
+  server.registerTool('run_project', {
+    description: 'Install a local Node.js, Python, Go or Rust project in a container, then run its own build, lint, typecheck and test commands. The network is available only while dependencies install. The project folder is never modified. If the result says running, call get_project_run.',
+    inputSchema: schemas.runProject.input,
+    outputSchema: schemas.runProject.output,
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
+  }, async ({ path }) => describeRun(await projectRunner.wait(await projectRunner.start(path), MAX_WAIT_MS)));
+
+  server.registerTool('get_project_run', {
+    description: 'Get the progress or result of run_project. Waits up to 45 seconds for it to finish.',
+    inputSchema: schemas.getProjectRun.input,
+    outputSchema: schemas.getProjectRun.output,
+    annotations: READ_ONLY
+  }, async ({ runId }) => describeRun(await projectRunner.wait(runId, MAX_WAIT_MS)));
 
   server.registerTool('evaluate_fullstack_project', {
     description: 'Detect the project structure, check file syntax and list the PRD requirements. It does not run the project, so requirements are reported as not_verified.',

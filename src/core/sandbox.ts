@@ -5,7 +5,7 @@ import { ContainerImage } from './languages.js';
 const MEMORY_LIMIT = '1g';
 const CPU_LIMIT = '2';
 const PROCESS_LIMIT = '256';
-const SCRATCH_SIZE = '512m';
+const SCRATCH_OPTIONS = 'rw,exec,nosuid,nodev,mode=1777,size=512m';
 const DOCKER_TIMEOUT_MS = 15000;
 const STARTUP_ALLOWANCE_MS = 30000;
 const UNPRIVILEGED_ID = 65534;
@@ -15,13 +15,19 @@ export type SandboxStatus = 'exit' | 'compile_failed' | 'timeout' | 'out_of_memo
 export interface SandboxJob {
   image: ContainerImage;
   language: string;
-  fileName: string;
-  code: string;
+  fileName?: string;
+  code?: string;
   compile?: string[];
   run: string[];
   compileTimeout: number;
   runTimeout: number;
   sourceDir?: string;
+  volume?: { name: string; path: string };
+  workdir?: string;
+  env?: Record<string, string>;
+  network?: boolean;
+  memory?: string;
+  maxOutput?: number;
 }
 
 export interface SandboxOutcome {
@@ -46,8 +52,8 @@ killed() {
   finish killed 137
 }
 set -e
-${job.sourceDir ? 'cp -R /src/. .' : ''}
-cat >${quote(job.fileName)}
+${job.sourceDir && !job.volume ? 'cp -R /src/. .' : ''}
+${job.fileName ? `cat >${quote(job.fileName)}` : ''}
 started=$(now)
 set +e
 ${job.compile ? `${limited(job.compile, job.compileTimeout)} || finish compile_failed 1\nstarted=$(now)` : ''}
@@ -86,33 +92,37 @@ export class Sandbox {
   private async runContainer(job: SandboxJob): Promise<SandboxOutcome> {
     const marker = randomUUID();
     const name = `proofrun-${marker}`;
+    const memory = job.memory ?? MEMORY_LIMIT;
+    const work = job.volume
+      ? ['--mount', `type=volume,src=${job.volume.name},dst=${job.volume.path}`]
+      : ['--tmpfs', `/work:${SCRATCH_OPTIONS}`];
     const args = [
       'run', '--rm', '--interactive', '--init', '--pull', 'never',
       '--name', name,
       '--label', 'proofrun=sandbox',
-      '--network', 'none',
+      '--network', job.network ? 'bridge' : 'none',
       '--read-only',
       '--cap-drop', 'ALL',
       '--security-opt', 'no-new-privileges',
       '--user', userIds(),
-      '--memory', MEMORY_LIMIT, '--memory-swap', MEMORY_LIMIT,
+      '--memory', memory, '--memory-swap', memory,
       '--cpus', CPU_LIMIT,
       '--pids-limit', PROCESS_LIMIT,
-      '--tmpfs', `/work:rw,exec,nosuid,nodev,mode=1777,size=${SCRATCH_SIZE}`,
-      '--tmpfs', `/tmp:rw,exec,nosuid,nodev,mode=1777,size=${SCRATCH_SIZE}`,
-      '--workdir', '/work',
-      '--env', 'HOME=/tmp',
+      ...work,
+      '--tmpfs', `/tmp:${SCRATCH_OPTIONS}`,
+      '--workdir', job.workdir ?? '/work',
+      ...Object.entries({ HOME: '/tmp', ...job.env }).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
       '--entrypoint', 'sh',
       ...(job.sourceDir ? ['--mount', `type=bind,${mountField('src', job.sourceDir)},dst=/src,readonly`] : []),
       job.image.name,
       '-c', buildScript(job, marker)
     ];
     const compileTimeout = job.compile ? job.compileTimeout : 0;
-    const outcome = await docker(args, compileTimeout + job.runTimeout + STARTUP_ALLOWANCE_MS, job.code);
+    const outcome = await docker(args, compileTimeout + job.runTimeout + STARTUP_ALLOWANCE_MS, job.code, job.maxOutput);
 
     const markerStart = outcome.stderr.lastIndexOf(`\n${marker}:`);
     if (markerStart === -1) {
-      await docker(['rm', '--force', name], DOCKER_TIMEOUT_MS);
+      await docker(['rm', '--force', name]);
       throw new Error(outcome.timedOut
         ? 'The container did not finish in time and was removed'
         : `The container could not run: ${outcome.stderr.trim() || `exit code ${outcome.exitCode}`}`);
@@ -127,7 +137,7 @@ export class Sandbox {
     };
   }
 
-  private async requireImage(image: ContainerImage, language: string): Promise<void> {
+  async requireImage(image: ContainerImage, language: string): Promise<void> {
     if (this.availableImages.has(image.name)) return;
     if (!await imageExists(image.name)) {
       throw new Error(`The container image for ${language} is not installed. Run 'proofrun-mcp setup ${language}' in a terminal, then try again.`);
@@ -150,9 +160,14 @@ export class Sandbox {
   }
 }
 
-async function docker(args: string[], timeout: number, input?: string): Promise<ProcessOutcome> {
+export async function docker(
+  args: string[],
+  timeout = DOCKER_TIMEOUT_MS,
+  input?: string,
+  maxOutput?: number
+): Promise<ProcessOutcome> {
   try {
-    return await runProcess('docker', args, { timeout, input });
+    return await runProcess('docker', args, { timeout, input, maxOutput });
   } catch (error) {
     if (error instanceof ToolNotInstalledError) {
       throw new Error('Docker is required to run code, and the docker command was not found. Install Docker, then try again.');
@@ -162,7 +177,7 @@ async function docker(args: string[], timeout: number, input?: string): Promise<
 }
 
 export async function imageExists(name: string): Promise<boolean> {
-  const outcome = await docker(['image', 'inspect', '--format', '{{.Id}}', name], DOCKER_TIMEOUT_MS);
+  const outcome = await docker(['image', 'inspect', '--format', '{{.Id}}', name]);
   if (outcome.exitCode === 0) return true;
   if (/no such image/i.test(outcome.stderr)) return false;
   throw new Error(`Docker is not responding: ${outcome.stderr.trim() || 'timed out'}`);

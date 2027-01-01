@@ -56,10 +56,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Horlarmeday/test-suite.git"
+    "url": "git+https://github.com/Horlarmeday/proofrun-mcp.git"
   },
   "bugs": {
-    "url": "https://github.com/Horlarmeday/test-suite/issues"
+    "url": "https://github.com/Horlarmeday/proofrun-mcp/issues"
   },
-  "homepage": "https://github.com/Horlarmeday/test-suite#readme"
+  "homepage": "https://github.com/Horlarmeday/proofrun-mcp#readme"
 }

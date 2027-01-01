@@ -37,15 +37,15 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
     "fs-extra": "^11.4.1",
-    "typescript": "^5.3.3",
+    "typescript": "^5.9.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/fs-extra": "^11.0.4",
     "@types/jest": "^30.0.0",
-    "@types/node": "^20.10.0",
-    "@typescript-eslint/eslint-plugin": "^6.13.2",
-    "@typescript-eslint/parser": "^6.13.2",
+    "@types/node": "^20.19.43",
+    "@typescript-eslint/eslint-plugin": "^8.79.0",
+    "@typescript-eslint/parser": "^8.79.0",
     "eslint": "^8.55.0",
     "jest": "^30.5.2",
     "ts-jest": "^29.4.16",

@@ -2,13 +2,10 @@ import { spawnSync } from 'child_process';
 import fs from 'fs-extra';
 import os from 'os';
 import path from 'path';
-import { getLanguage } from '../core/languages';
 import { ProjectRunner } from '../core/project-runner';
 import { Sandbox } from '../core/sandbox';
 import { Logger } from '../utils/logger';
-
-const itWith = (language: string) =>
-  spawnSync('docker', ['image', 'inspect', getLanguage(language).image.name]).status === 0 ? it : it.skip;
+import { itWith } from './support/docker';
 
 const PROBE = `
 const fs = require('node:fs');

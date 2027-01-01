@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { randomUUID } from 'crypto';
+import { createRequire } from 'module';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -18,6 +19,7 @@ import { setup } from './setup.js';
 import { ProjectFile } from './types/index.js';
 import { Logger } from './utils/logger.js';
 
+const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 const MAX_WAIT_MS = 45000;
 const MAX_FAILURES = 25;
 const MAX_FAILURE_LENGTH = 1500;
@@ -65,7 +67,7 @@ function createServer(): McpServer {
   const prdParser = new PRDParser(logger);
   const projectEvaluator = new FullStackEvaluator(logger);
   const metricsCollector = new MetricsCollector();
-  const server = new McpServer({ name: 'proofrun-mcp', version: '1.0.0' });
+  const server = new McpServer({ name: 'proofrun-mcp', version });
 
   server.registerTool('submit_code', {
     description: 'Save code files to a workspace so that run_tests can use them',

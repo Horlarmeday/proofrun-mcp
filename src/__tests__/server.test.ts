@@ -2,13 +2,10 @@ import { ChildProcessWithoutNullStreams, spawn, spawnSync } from 'child_process'
 import fs from 'fs-extra';
 import os from 'os';
 import path from 'path';
-import { getLanguage } from '../core/languages';
+import { itWith } from './support/docker';
 
 const SERVER = path.resolve('src/server.ts');
 const NODE_ARGS = ['--import', 'tsx'];
-
-const nodeImage = getLanguage('javascript').image.name;
-const dockerIt = spawnSync('docker', ['image', 'inspect', nodeImage]).status === 0 ? it : it.skip;
 
 describe('MCP server over stdio', () => {
   let child: ChildProcessWithoutNullStreams;
@@ -66,7 +63,7 @@ describe('MCP server over stdio', () => {
     await fs.remove(workspace);
   });
 
-  dockerIt('runs tests, reports failures and records metrics', async () => {
+  itWith('javascript')('runs tests, reports failures and records metrics', async () => {
     const { body: submission } = await call('submit_code', {
       files: [{ path: 'subtract.js', content: 'module.exports = (a, b) => a - b;', language: 'javascript' }]
     });
@@ -133,8 +130,7 @@ describe('MCP server over stdio', () => {
     expect(body.syntax.problems).toHaveLength(1);
   });
 
-  const goImage = getLanguage('go').image.name;
-  (spawnSync('docker', ['image', 'inspect', goImage]).status === 0 ? it : it.skip)('verifies requirements against a real project run', async () => {
+  itWith('go')('verifies requirements against a real project run', async () => {
     const project = path.join(workspace, 'project');
     await fs.outputFile(path.join(project, 'go.mod'), 'module example\n\ngo 1.25\n');
     await fs.outputFile(path.join(project, 'a_test.go'), [

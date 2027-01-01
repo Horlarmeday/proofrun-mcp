@@ -1,4 +1,5 @@
 import { Sandbox } from '../core/sandbox';
+import { itWithDocker } from './support/docker';
 
 const job = {
   image: { name: 'proofrun-test-image-that-does-not-exist' },
@@ -25,7 +26,7 @@ describe('Sandbox setup problems', () => {
     await expect(new Sandbox(1).run(job)).rejects.toThrow('Docker is required to run code');
   });
 
-  it('explains that Docker is not responding', async () => {
+  itWithDocker('explains that Docker is not responding', async () => {
     process.env.DOCKER_HOST = 'unix:///nonexistent/docker.sock';
     await expect(new Sandbox(1).run(job)).rejects.toThrow('Docker is not responding');
   });

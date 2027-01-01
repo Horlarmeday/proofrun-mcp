@@ -1,15 +1,10 @@
 import { CodeEvaluator } from '../core/evaluator';
-import { getLanguage } from '../core/languages';
 import { Logger } from '../utils/logger';
 import { ServerConfig } from '../types';
 import fs from 'fs-extra';
 import os from 'os';
 import path from 'path';
-import { spawnSync } from 'child_process';
-
-const imageInstalled = (language: string) =>
-  spawnSync('docker', ['image', 'inspect', getLanguage(language).image.name]).status === 0;
-const itWith = (language: string) => (imageInstalled(language) ? it : it.skip);
+import { itWith } from './support/docker';
 
 describe('CodeEvaluator', () => {
   let evaluator: CodeEvaluator;
@@ -21,8 +16,6 @@ describe('CodeEvaluator', () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-test-'));
     logger = new Logger('error'); // Suppress logs in tests
     config = {
-      port: 3000,
-      host: 'localhost',
       maxConcurrentExecutions: 5,
       executionTimeout: 10000,
       workspaceDir: tempDir,

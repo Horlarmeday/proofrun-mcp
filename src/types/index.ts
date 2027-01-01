@@ -72,8 +72,6 @@ export interface MCPPrompt {
 }
 
 export interface ServerConfig {
-  port: number;
-  host: string;
   maxConcurrentExecutions: number;
   executionTimeout: number;
   workspaceDir: string;

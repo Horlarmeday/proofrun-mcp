@@ -8,7 +8,7 @@ Complexity: S = small, M = medium, L = large.
 - [x] Product direction: evidence-based PRD checking
 - [x] Sandbox: require a container for untrusted code
 - [x] Package name: `proofrun-mcp` (not on the npm registry when checked)
-- [ ] License: README and package.json say MIT, but there is no LICENSE file
+- [x] License: MIT, copyright Mahmud Ajao
 
 ## Phase 1: Make it honest and working
 
@@ -25,7 +25,7 @@ Complexity: S = small, M = medium, L = large.
 - [x] (S) Connect `MetricsCollector` to `run_tests`. Accept: `get_results` returns metrics
 - [x] (S) Implement `prompts/get`, or stop advertising prompts
 - [x] (S) Remove unused dependencies (chokidar, express, ws, child_process, tmp)
-- [ ] (S) Remove the unused `port` and `host` settings. Left in place because `port` has an uncommitted edit by the owner
+- [x] (S) Remove the unused `port` and `host` settings
 
 ## Phase 2: Make it useful
 
@@ -41,16 +41,27 @@ Complexity: S = small, M = medium, L = large.
 
 ## Phase 3: Make it a credible open-source project
 
-- [ ] (S) LICENSE, SECURITY.md with a threat model, CONTRIBUTING.md, CODE_OF_CONDUCT.md, CHANGELOG.md
-- [ ] (S) package.json: name, author, repository, `bin`, `files`; commit to one package manager
-- [ ] (M) CI on Linux, macOS and Windows across supported Node versions: lint, typecheck, test, build, audit
-- [ ] (M) End-to-end tests using a real MCP client over stdio
+- [x] (S) LICENSE, SECURITY.md with a threat model, CONTRIBUTING.md, CODE_OF_CONDUCT.md, CHANGELOG.md
+- [x] (S) package.json: name, author, repository, `bin`, `files`; commit to one package manager
+- [x] (M) CI on Linux and macOS across Node 20, 22 and 24: lint, typecheck, test, build, audit
+- [ ] (M) Confirm the first CI run on GitHub
+- [ ] (M) Windows support and CI
+- [x] (M) End-to-end tests over stdio (raw protocol in the suite; the official client was used by hand)
 - [ ] (M) Fixture projects with known defects. Accept: broken fixtures score badly and good ones score well
-- [ ] (M) Fix the Docker build and test it in CI
+- [x] (S) Delete the old server Docker image, which the sandbox made obsolete
 - [x] (M) Correct README, setup docs and examples; delete the two summary documents whose claims were wrong (done in Phase 1)
-- [ ] (S) Rewrite docker/README.md once the Docker build is fixed
-- [ ] (S) Issue and PR templates, labelled starter issues, a demo recording
+- [x] (S) Issue and PR templates
+- [ ] (S) Labelled starter issues and a demo recording
+- [ ] (S) Turn on private vulnerability reporting in the GitHub settings, which SECURITY.md relies on
 - [ ] (M) Automated releases to npm with provenance, and a listing in the MCP registry
+
+## Review: open-source project files
+
+- Added the license, security policy, contributing guide, code of conduct, changelog, templates, Dependabot and CI
+- Node.js 20 is now the minimum, because 18 no longer receives security fixes
+- npm is the only package manager; the unused yarn setting was removed
+- `npm run lint` now covers files directly in `src/`, which most shells skipped
+- Evidence: 118 tests pass on macOS with every image; 114 pass in a Linux container with its own Docker engine (Java and Rust not loaded); 90 pass with no Docker, and the rest skip
 
 ## Review: requirement verification
 
@@ -124,7 +135,7 @@ Complexity: S = small, M = medium, L = large.
 - The installed package was driven by the official MCP client; a running container stopped by itself after the server was killed
 
 ### Known limits
-- Tested with Docker Desktop on macOS only, not Linux, Windows or Podman
+- Not tested on Windows, Podman or rootless Docker. On Linux the server must not run as root
 - Third-party packages are not available inside the sandbox; running real projects needs an install step
 - Images are pinned by tag, not by digest
 

@@ -2,7 +2,7 @@
   "name": "proofrun-mcp",
   "version": "1.0.0",
   "type": "module",
-  "description": "MCP server that runs tests on submitted code and checks project structure and syntax",
+  "description": "MCP server that runs a project's tests in a sandbox and shows which product requirements they prove",
   "main": "dist/server.js",
   "bin": {
     "proofrun-mcp": "dist/server.js"
@@ -16,7 +16,7 @@
     "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc",
     "start": "node dist/server.js",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
-    "lint": "eslint src/**/*.ts",
+    "lint": "eslint \"src/**/*.ts\"",
     "typecheck": "tsc --noEmit",
     "prepack": "npm run build"
   },
@@ -32,7 +32,7 @@
     "cursor",
     "ide"
   ],
-  "author": "Your Name",
+  "author": "Mahmud Ajao",
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
@@ -52,7 +52,14 @@
     "tsx": "^4.20.5"
   },
   "engines": {
-    "node": ">=18.19.0"
+    "node": ">=20"
   },
-  "packageManager": "yarn@1.22.22+sha1.ac34549e6aa8e7ead463a7407e1c7390f61a6610"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Horlarmeday/test-suite.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Horlarmeday/test-suite/issues"
+  },
+  "homepage": "https://github.com/Horlarmeday/test-suite#readme"
 }

@@ -2,7 +2,7 @@
 
 An MCP server that lets an AI assistant run a project's tests in a sandbox, and show which product requirements those tests prove.
 
-> **Early development.** Tested with Docker Desktop on macOS only.
+> **Early development.** Tested on macOS and Linux, but not yet on Windows.
 
 ## What works today
 
@@ -17,7 +17,7 @@ Planned work is listed in [tasks/open-source-readiness.md](tasks/open-source-rea
 
 ## Install
 
-Requires Node.js 18.19 or later and [Docker](https://docs.docker.com/get-docker/).
+Requires Node.js 20 or later and [Docker](https://docs.docker.com/get-docker/).
 
 ```bash
 npm install
@@ -133,7 +133,7 @@ Submitted code only ever runs in a container that has:
 
 Syntax checks for C, C++, Go, Java and Rust run in the same kind of container. JavaScript, TypeScript, JSON and Python are parsed on your machine without being executed.
 
-Containers share the host's kernel, so this is strong isolation but not a virtual machine. 
+Containers share the host's kernel, so this is strong isolation but not a virtual machine. [SECURITY.md](SECURITY.md) lists the known limits and how to report a problem. 
 ## Development
 
 ```bash
@@ -145,6 +145,8 @@ npm run typecheck
 
 Tests for a language are skipped when its container image is not installed.
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
+
 ## License
 
-MIT
+[MIT](LICENSE)

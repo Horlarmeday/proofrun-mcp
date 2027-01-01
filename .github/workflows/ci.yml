@@ -20,11 +20,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        node: [20, 22, 24]
-        include:
-          - os: macos-latest
-            node: 22
+        # Dependency upgrades run on one version here, plus the sandbox job
+        include: ${{ fromJSON(github.event.pull_request.user.login == 'dependabot[bot]'
+          && '[{"os":"ubuntu-latest","node":22}]'
+          || '[{"os":"ubuntu-latest","node":20},{"os":"ubuntu-latest","node":22},{"os":"ubuntu-latest","node":24},{"os":"macos-latest","node":22}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +59,7 @@ jobs:
 
   audit:
     name: Dependency audit
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

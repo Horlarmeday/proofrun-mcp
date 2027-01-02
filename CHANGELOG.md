@@ -12,15 +12,18 @@ Notable changes are listed here. The format follows [Keep a Changelog](https://k
 - `verify_requirements` and the `verify_prd` prompt: check PRD requirements against tests that ran
 - A Docker sandbox for all executed code, and `proofrun-mcp setup` to install its images
 - Validated tool inputs and structured outputs
+- `cancel_project_run`, support for MCP cancellation, and progress messages for `run_project`, `get_project_run` and `run_tests`
 
 ### Fixed
 
+- Containers, volumes and submitted files are removed when the server stops, and after a crash by the next server that is used
 - PRD reading: wrapped text is joined, and out-of-scope, background and design sections are no longer read as requirements
 
 ### Changed
 
 - The package is named `proofrun-mcp`
 - Requires Node.js 20 or later, and Docker
+- Work that is unfinished when the client disconnects is cancelled
 
 ### Removed
 

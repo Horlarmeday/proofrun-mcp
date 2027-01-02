@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { ProcessOutcome, ToolNotInstalledError, runProcess } from '../utils/process.js';
 import { ContainerImage } from './languages.js';
+import { OWNER_LABEL, ownerId } from './owner.js';
 
 const MEMORY_LIMIT = '1g';
 const CPU_LIMIT = '2';
@@ -8,6 +9,7 @@ const PROCESS_LIMIT = '256';
 const SCRATCH_OPTIONS = 'rw,exec,nosuid,nodev,mode=1777,size=512m';
 const DOCKER_TIMEOUT_MS = 15000;
 const STARTUP_ALLOWANCE_MS = 30000;
+const REMOVE_RETRY_MS = 200;
 const UNPRIVILEGED_ID = 65534;
 
 export type SandboxPhase = 'compile' | 'run';
@@ -29,6 +31,7 @@ export interface SandboxJob {
   network?: boolean;
   memory?: string;
   maxOutput?: number;
+  signal?: AbortSignal;
 }
 
 export interface SandboxOutcome {
@@ -74,6 +77,10 @@ finish exit "$code"
 `;
 }
 
+export function throwIfCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new Error('Cancelled');
+}
+
 const mountField = (key: string, value: string) => `"${key}=${value.replaceAll('"', '""')}"`;
 
 function userIds(): string {
@@ -91,8 +98,9 @@ export class Sandbox {
 
   async run(job: SandboxJob): Promise<SandboxOutcome> {
     await this.requireImage(job.image, job.language);
-    await this.acquire();
+    await this.acquire(job.signal);
     try {
+      throwIfCancelled(job.signal);
       return await this.runContainer(job);
     } finally {
       this.release();
@@ -110,6 +118,7 @@ export class Sandbox {
       'run', '--rm', '--interactive', '--init', '--pull', 'never',
       '--name', name,
       '--label', 'proofrun=sandbox',
+      '--label', `${OWNER_LABEL}=${ownerId}`,
       '--network', job.network ? 'bridge' : 'none',
       '--read-only',
       '--cap-drop', 'ALL',
@@ -128,7 +137,11 @@ export class Sandbox {
       '-c', buildScript(job, marker)
     ];
     const compileTimeout = job.compile ? job.compileTimeout : 0;
-    const outcome = await docker(args, compileTimeout + job.runTimeout + STARTUP_ALLOWANCE_MS, job.code, job.maxOutput);
+    const outcome = await this.removeWhenCancelled(
+      name,
+      docker(args, compileTimeout + job.runTimeout + STARTUP_ALLOWANCE_MS, job.code, job.maxOutput),
+      job.signal
+    );
 
     const markerStart = outcome.stderr.lastIndexOf(`\n${marker}:`);
     if (markerStart === -1) {
@@ -148,6 +161,28 @@ export class Sandbox {
     };
   }
 
+  private async removeWhenCancelled<T>(name: string, running: Promise<T>, signal?: AbortSignal): Promise<T> {
+    let settled = false;
+    let removal = Promise.resolve();
+    const remove = async () => {
+      // ! the container may not exist yet when the cancel arrives, so one attempt is not enough
+      while (!settled) {
+        await docker(['rm', '--force', name]).catch(() => undefined);
+        if (!settled) await new Promise(resolve => setTimeout(resolve, REMOVE_RETRY_MS));
+      }
+    };
+    const onAbort = () => { removal = remove(); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      return await running;
+    } finally {
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      await removal;
+      throwIfCancelled(signal);
+    }
+  }
+
   async requireImage(image: ContainerImage, language: string): Promise<void> {
     if (this.availableImages.has(image.name)) return;
     if (!await imageExists(image.name)) {
@@ -156,12 +191,24 @@ export class Sandbox {
     this.availableImages.add(image.name);
   }
 
-  private async acquire(): Promise<void> {
+  private async acquire(signal?: AbortSignal): Promise<void> {
+    throwIfCancelled(signal);
     if (this.running < this.maxConcurrent) {
       this.running += 1;
       return;
     }
-    await new Promise<void>(resolve => this.waiting.push(resolve));
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        this.waiting = this.waiting.filter(entry => entry !== start);
+        reject(new Error('Cancelled'));
+      };
+      const start = () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      this.waiting.push(start);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
   }
 
   private release(): void {

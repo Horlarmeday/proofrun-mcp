@@ -48,6 +48,7 @@ The server communicates over stdio only. Logs go to stderr.
 |---|---|---|
 | `run_project` | **Yes** | Install and test a project folder on this machine |
 | `get_project_run` | No | Progress or result of `run_project` |
+| `cancel_project_run` | No | Stop a project run and remove its container and files |
 | `verify_requirements` | No | Mark each PRD requirement verified, failed or not verified |
 | `submit_code` | No | Save files to a workspace and return a `submissionId` |
 | `run_tests` | **Yes** | Run test programs inside that workspace |
@@ -64,7 +65,7 @@ Some builds download files, such as Next.js apps that use Google Fonts. These fa
 
 Some projects need environment variables just to build. Because `.env` files are not copied, pass placeholder values with `env`, such as `{ "DATABASE_URL": "postgresql://user:password@localhost:5432/placeholder" }`. Every step except install receives them. **Do not pass real secrets:** the project's code can read them, and a build with `allowBuildNetwork` could send them elsewhere.
 
-Long runs return `status: "running"` and a `runId`; call `get_project_run` until it finishes. Individual test results are available for Jest, Vitest, pytest, `go test` and `cargo test`. Other runners report only pass or fail.
+Long runs return `status: "running"` and a `runId`; call `get_project_run` until it finishes, or `cancel_project_run` to stop it. Cancelling the `run_project` request itself also stops the run. Clients that ask for progress get a message as each step starts. Individual test results are available for Jest, Vitest, pytest, `go test` and `cargo test`. Other runners report only pass or fail.
 
 Projects run in the standard image for their language, so tests that need a database, a browser or another language's tools will fail.
 
@@ -118,6 +119,12 @@ Set these as environment variables in your MCP client's configuration.
 | `MCP_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `MCP_TIMEOUT` | `30000` | Default time limit for each compile or run step, in milliseconds |
 | `MCP_WORKSPACE` | `mcp-test-suite` in the system temp directory | Where submitted files are written |
+
+### What is cleaned up
+
+Submitted files last until the server stops. When the client disconnects or the server is told to stop, it cancels unfinished work and removes its containers, volumes and submitted files.
+
+If the server crashes, the next server to receive a submission or run a project removes what was left. It skips anything that belongs to another running server. If it cannot tell, for example because the computer's name has changed, containers stop at their time limit and volumes are removed after two hours, but submitted files stay in `MCP_WORKSPACE`.
 
 ## Security
 

@@ -4,7 +4,8 @@ import { randomUUID } from 'crypto';
 import { createRequire } from 'module';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import { CallToolResult, ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
 import { loadConfig } from './config/server.js';
 import { CodeEvaluator } from './core/evaluator.js';
 import { FullStackEvaluator } from './core/fullstack-evaluator.js';
@@ -21,6 +22,7 @@ import { Logger } from './utils/logger.js';
 
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 const MAX_WAIT_MS = 45000;
+const SHUTDOWN_LIMIT_MS = 10000;
 const MAX_FAILURES = 25;
 const MAX_FAILURE_LENGTH = 1500;
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false };
@@ -59,12 +61,21 @@ function describeRun(run: ProjectRun, includeTests = false): CallToolResult {
 const withLanguage = (files: Array<{ path: string; content: string; language?: string }>): ProjectFile[] =>
   files.map(file => ({ ...file, language: file.language ?? 'unknown' }));
 
-function createServer(): McpServer {
+function progressReporter({ _meta, sendNotification }: RequestHandlerExtra<ServerRequest, ServerNotification>) {
+  const progressToken = _meta?.progressToken;
+  if (progressToken === undefined) return undefined;
+  return (progress: number, total: number, message: string): void => {
+    sendNotification({ method: 'notifications/progress', params: { progressToken, progress, total, message } })
+      .catch(() => undefined);
+  };
+}
+
+function createServer(): { server: McpServer; close: () => Promise<void> } {
   const config = loadConfig();
   const logger = new Logger(config.logLevel);
   const sandbox = new Sandbox(config.maxConcurrentExecutions);
   const evaluator = new CodeEvaluator(config, logger, sandbox);
-  const projectRunner = new ProjectRunner(sandbox, logger);
+  const projectRunner = new ProjectRunner(sandbox, logger, config.workspaceDir);
   const prdParser = new PRDParser(logger);
   const projectEvaluator = new FullStackEvaluator(logger);
   const metricsCollector = new MetricsCollector();
@@ -85,8 +96,11 @@ function createServer(): McpServer {
     inputSchema: schemas.runTests.input,
     outputSchema: schemas.runTests.output,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
-  }, async ({ submissionId, testCases }) => {
-    const results = await evaluator.runTests(submissionId, testCases);
+  }, async ({ submissionId, testCases }, extra) => {
+    const results = await evaluator.runTests(submissionId, testCases, {
+      signal: extra.signal,
+      onProgress: progressReporter(extra)
+    });
     metricsCollector.collectMetrics(submissionId, evaluator.getResults(submissionId));
     const passed = results.filter(result => result.success).length;
     return structured({
@@ -119,22 +133,40 @@ function createServer(): McpServer {
     inputSchema: schemas.validateCode.input,
     outputSchema: schemas.validateCode.output,
     annotations: READ_ONLY
-  }, async ({ code, language }) => structured(await evaluator.validateCode(code, language)));
+  }, async ({ code, language }, { signal }) => structured(await evaluator.validateCode(code, language, signal)));
 
   server.registerTool('run_project', {
-    description: 'Install a local Node.js, Python, Go or Rust project in a container, then run its own build, lint, typecheck and test commands. The network is available only while dependencies install, unless allowBuildNetwork is set. The project folder is never modified. If the result says running, call get_project_run.',
+    description: 'Install a local Node.js, Python, Go or Rust project in a container, then run its own build, lint, typecheck and test commands. The network is available only while dependencies install, unless allowBuildNetwork is set. The project folder is never modified. If the result says running, call get_project_run, or cancel_project_run to stop it.',
     inputSchema: schemas.runProject.input,
     outputSchema: schemas.runProject.output,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
-  }, async ({ path, allowBuildNetwork, env }) =>
-    describeRun(await projectRunner.wait(await projectRunner.start(path, { allowBuildNetwork, env }), MAX_WAIT_MS)));
+  }, async ({ path, allowBuildNetwork, env }, extra) => {
+    const { signal } = extra;
+    const runId = await projectRunner.start(path, { allowBuildNetwork, env });
+    const run = await projectRunner.wait(runId, MAX_WAIT_MS, { signal, onProgress: progressReporter(extra) });
+    if (signal.aborted) projectRunner.cancel(runId);
+    return describeRun(run);
+  });
 
   server.registerTool('get_project_run', {
     description: 'Get the progress or result of run_project. Waits up to 45 seconds for it to finish.',
     inputSchema: schemas.getProjectRun.input,
     outputSchema: schemas.getProjectRun.output,
     annotations: READ_ONLY
-  }, async ({ runId, includeTests }) => describeRun(await projectRunner.wait(runId, MAX_WAIT_MS), includeTests));
+  }, async ({ runId, includeTests }, extra) => {
+    const options = { signal: extra.signal, onProgress: progressReporter(extra) };
+    return describeRun(await projectRunner.wait(runId, MAX_WAIT_MS, options), includeTests);
+  });
+
+  server.registerTool('cancel_project_run', {
+    description: 'Stop a project run and remove its container and files. Steps that did not finish are reported as skipped. A run that has already finished is not changed.',
+    inputSchema: schemas.cancelProjectRun.input,
+    outputSchema: schemas.cancelProjectRun.output,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }
+  }, async ({ runId }) => {
+    projectRunner.cancel(runId);
+    return describeRun(await projectRunner.wait(runId, MAX_WAIT_MS));
+  });
 
   server.registerTool('verify_requirements', {
     description: 'Check PRD requirements against tests that really ran. First call it without evidence to list requirement IDs, and call get_project_run with includeTests to list tests. Then cite, for each requirement, only tests that would fail if the requirement were not met. Leave a requirement out if no test covers it. A requirement is verified only when every cited test passed.',
@@ -215,7 +247,28 @@ function createServer(): McpServer {
 
   registerPrompts(server);
   logger.info('proofrun-mcp ready on stdio');
-  return server;
+  return {
+    server,
+    close: async () => {
+      await server.close();
+      await Promise.all([evaluator.close(), projectRunner.close()]);
+    }
+  };
+}
+
+async function serve(): Promise<void> {
+  const { server, close } = createServer();
+  let closing = false;
+  const shutDown = () => {
+    if (closing) return;
+    closing = true;
+    setTimeout(() => process.exit(1), SHUTDOWN_LIMIT_MS);
+    close().then(() => process.exit(0), () => process.exit(1));
+  };
+  process.stdin.on('end', shutDown).on('close', shutDown);
+  process.stdout.on('error', shutDown);
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, shutDown);
+  await server.connect(new StdioServerTransport());
 }
 
 async function main(): Promise<void> {
@@ -225,7 +278,7 @@ async function main(): Promise<void> {
   } else if (command) {
     throw new Error(`Unknown command: ${command}. Usage: proofrun-mcp [setup [language...]]`);
   } else {
-    await createServer().connect(new StdioServerTransport());
+    await serve();
   }
 }
 

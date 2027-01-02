@@ -121,7 +121,7 @@ export const evaluateProject = {
 
 const projectRunOutput = {
   runId: z.string(),
-  status: z.enum(['running', 'finished', 'error']).describe('Call get_project_run while this is running'),
+  status: z.enum(['running', 'finished', 'cancelled', 'error']).describe('Call get_project_run while this is running'),
   error: z.string().optional(),
   ecosystem: z.string(),
   success: z.boolean().nullable().describe('True when every step passed; null while running'),
@@ -170,6 +170,11 @@ export const getProjectRun = {
     runId: z.string(),
     includeTests: z.boolean().optional().describe('List every test by name, which verify_requirements needs')
   },
+  output: projectRunOutput
+};
+
+export const cancelProjectRun = {
+  input: { runId: z.string() },
   output: projectRunOutput
 };
 

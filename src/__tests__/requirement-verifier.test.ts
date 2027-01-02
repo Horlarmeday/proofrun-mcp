@@ -72,5 +72,6 @@ describe('verifyRequirements', () => {
     expect(() => verifyRequirements(requirements, [{ requirementId: 'REQ-0', tests: [] }], [run([])])).toThrow('not in the PRD: REQ-0');
     expect(() => verifyRequirements(requirements, [], [run(null)])).toThrow('no individual test results');
     expect(() => verifyRequirements(requirements, [], [run(null, { status: 'running' })])).toThrow('has not finished');
+    expect(() => verifyRequirements(requirements, [], [run([passing], { status: 'cancelled' })])).toThrow('was cancelled');
   });
 });

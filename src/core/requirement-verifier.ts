@@ -26,6 +26,9 @@ function collectTests(runs: ProjectRun[]): RunTest[] {
     if (run.status === 'running') {
       throw new Error(`Project run ${run.runId} has not finished. Call get_project_run until it has.`);
     }
+    if (run.status === 'cancelled') {
+      throw new Error(`Project run ${run.runId} was cancelled, so it cannot be used as evidence. Call run_project again.`);
+    }
     if (!run.tests) {
       throw new Error(`Project run ${run.runId} has no individual test results, so it cannot be used as evidence. Jest, Vitest, pytest, go test and cargo test are supported.`);
     }

@@ -104,7 +104,7 @@ describe('MCP server over stdio', () => {
 
   it('describes the inputs and outputs of every tool', async () => {
     const { result } = await request('tools/list');
-    expect(result.tools).toHaveLength(9);
+    expect(result.tools).toHaveLength(10);
     for (const tool of result.tools) {
       expect(tool.inputSchema.required.length).toBeGreaterThan(0);
       expect(tool.outputSchema.type).toBe('object');

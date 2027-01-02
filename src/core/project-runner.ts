@@ -4,9 +4,11 @@ import path from 'path';
 import { stripVTControlCharacters } from 'util';
 import { Logger } from '../utils/logger.js';
 import { getLanguage } from './languages.js';
+import { removeLeftovers } from './leftovers.js';
+import { EXPIRY_LABEL, OWNER_LABEL, ownerId } from './owner.js';
 import { ProjectFiles, listProjectFiles } from './project-files.js';
 import { HOME_DIR, PROJECT_DIR, ProjectPlan, StepName, planProject } from './project-plan.js';
-import { Sandbox, SandboxJob, SandboxOutcome, docker } from './sandbox.js';
+import { Sandbox, SandboxJob, SandboxOutcome, docker, throwIfCancelled } from './sandbox.js';
 import { TestReport } from './test-reports.js';
 
 const STEP_TIMEOUT_MS = 10 * 60 * 1000;
@@ -16,7 +18,6 @@ const PROJECT_MEMORY = '3g';
 const MAX_REPORT_BYTES = 64 * 1024 * 1024;
 const MAX_STEP_OUTPUT = 8000;
 const NETWORK_ERROR = /\b(EAI_AGAIN|ENOTFOUND|ENETUNREACH)\b|Temporary failure in name resolution|Could not resolve host|dial tcp: lookup/;
-const EXPIRY_LABEL = 'proofrun.expires';
 
 export interface StepResult {
   name: StepName;
@@ -36,7 +37,7 @@ export interface RunOptions {
 export interface ProjectRun {
   runId: string;
   path: string;
-  status: 'running' | 'finished' | 'error';
+  status: 'running' | 'finished' | 'cancelled' | 'error';
   error?: string;
   finishedAt?: string;
   ecosystem: ProjectPlan['ecosystem'];
@@ -44,6 +45,20 @@ export interface ProjectRun {
   placeholderEnv: string[];
   steps: StepResult[];
   tests: TestReport['tests'] | null;
+}
+
+export interface WaitOptions {
+  signal?: AbortSignal;
+  onProgress?: (completed: number, total: number, message: string) => void;
+}
+
+interface RunEntry {
+  run: ProjectRun;
+  plan: ProjectPlan;
+  controller: AbortController;
+  currentCommand?: string;
+  listeners: Set<() => void>;
+  done: Promise<void>;
 }
 
 function lastPart(output: string): string {
@@ -55,9 +70,10 @@ export const runSucceeded = (run: ProjectRun) =>
   run.status === 'finished' && run.steps.every(step => step.status === 'passed');
 
 export class ProjectRunner {
-  private runs = new Map<string, { run: ProjectRun; done: Promise<void> }>();
+  private runs = new Map<string, RunEntry>();
+  private closed = false;
 
-  constructor(private sandbox: Sandbox, private logger: Logger) {}
+  constructor(private sandbox: Sandbox, private logger: Logger, private workspaceDir: string) {}
 
   async start(projectPath: string, options: RunOptions = {}): Promise<string> {
     if (!path.isAbsolute(projectPath)) {
@@ -73,6 +89,7 @@ export class ProjectRunner {
     this.checkEnvironment(options.env ?? {}, plan);
     await this.sandbox.requireImage(getLanguage(plan.language).image, plan.language);
     const files = await listProjectFiles(root);
+    if (this.closed) throw new Error('The server is shutting down');
 
     const run: ProjectRun = {
       runId: randomUUID(),
@@ -84,15 +101,23 @@ export class ProjectRunner {
       steps: [],
       tests: null
     };
-    const done = this.execute(run, plan, files, options).then(
+    const entry: RunEntry = {
+      run, plan, controller: new AbortController(), listeners: new Set(), done: Promise.resolve()
+    };
+    entry.done = this.execute(entry, files, options).then(
       () => { run.status = 'finished'; },
       error => {
+        if (entry.controller.signal.aborted) {
+          run.status = 'cancelled';
+          this.skipRemainingSteps(entry, 'Skipped because the run was cancelled');
+          return;
+        }
         run.status = 'error';
         run.error = error instanceof Error ? error.message : String(error);
         this.logger.error('Project run failed', { runId: run.runId, error: run.error });
       }
     ).then(() => { run.finishedAt = new Date().toISOString(); });
-    this.runs.set(run.runId, { run, done });
+    this.runs.set(run.runId, entry);
     return run.runId;
   }
 
@@ -100,47 +125,73 @@ export class ProjectRunner {
     return this.requireRun(runId).run;
   }
 
-  private requireRun(runId: string): { run: ProjectRun; done: Promise<void> } {
+  cancel(runId: string): void {
+    this.requireRun(runId).controller.abort();
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    const entries = Array.from(this.runs.values());
+    for (const entry of entries) entry.controller.abort();
+    await Promise.all(entries.map(entry => entry.done));
+  }
+
+  private requireRun(runId: string): RunEntry {
     const entry = this.runs.get(runId);
     if (!entry) throw new Error(`Project run not found: ${runId}`);
     return entry;
   }
 
-  async wait(runId: string, maxWaitMs: number): Promise<ProjectRun> {
+  async wait(runId: string, maxWaitMs: number, { signal, onProgress }: WaitOptions = {}): Promise<ProjectRun> {
     const entry = this.requireRun(runId);
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      entry.done,
-      new Promise<void>(resolve => { timer = setTimeout(resolve, maxWaitMs); })
-    ]);
-    clearTimeout(timer);
-    return entry.run;
+    const { run, plan, listeners } = entry;
+    const report = () => {
+      if (run.status === 'running' && entry.currentCommand) {
+        onProgress?.(run.steps.length, plan.steps.length, `Running ${entry.currentCommand}`);
+      }
+    };
+    let stop = () => {};
+    const stopped = new Promise<void>(resolve => { stop = resolve; });
+    const timer = setTimeout(stop, maxWaitMs);
+    signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted) stop();
+    listeners.add(report);
+    report();
+    try {
+      await Promise.race([entry.done, stopped]);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
+      listeners.delete(report);
+    }
+    return run;
   }
 
-  private async execute(
-    run: ProjectRun,
-    plan: ProjectPlan,
-    files: ProjectFiles,
-    options: RunOptions
-  ): Promise<void> {
+  private skipRemainingSteps({ run, plan }: RunEntry, output: string): void {
+    for (const step of plan.steps.slice(run.steps.length)) {
+      run.steps.push({ name: step.name, command: step.command.join(' '), status: 'skipped', durationMs: 0, output });
+    }
+  }
+
+  private async execute(entry: RunEntry, files: ProjectFiles, options: RunOptions): Promise<void> {
+    const { run, plan, controller: { signal } } = entry;
     const volume = `proofrun-${run.runId}`;
-    await this.removeExpiredVolumes();
-    await this.requireDocker(['volume', 'create', '--label', `${EXPIRY_LABEL}=${Date.now() + VOLUME_LIFETIME_MS}`, volume]);
+    await removeLeftovers(this.workspaceDir, this.logger);
+    throwIfCancelled(signal);
 
     try {
-      await this.copyIn(run.path, volume, plan, files.included);
-      let installed = true;
+      await this.createVolume(volume);
+      await this.copyIn(run.path, volume, plan, files.included, signal);
       for (const step of plan.steps) {
         const command = step.command.join(' ');
-        if (!installed) {
-          run.steps.push({ name: step.name, command, status: 'skipped', durationMs: 0, output: 'Skipped because install failed' });
-          continue;
-        }
+        entry.currentCommand = command;
+        for (const report of entry.listeners) report();
         const network = step.name === 'install' || (step.name === 'build' && options.allowBuildNetwork === true);
         const outcome = await this.runStep(volume, plan, step.command, {
           network,
           env: step.name === 'install' ? undefined : options.env,
-          runTimeout: STEP_TIMEOUT_MS
+          runTimeout: STEP_TIMEOUT_MS,
+          signal
         });
         const result: StepResult = {
           name: step.name,
@@ -156,15 +207,25 @@ export class ProjectRunner {
             : 'This step tried to use the network, which is always off for it.';
         }
         run.steps.push(result);
-        if (step.name === 'install') installed = result.status === 'passed';
-        if (step.name === 'test') await this.attachReport(run, result, volume, plan);
+        if (step.name === 'install' && result.status !== 'passed') {
+          this.skipRemainingSteps(entry, 'Skipped because install failed');
+          break;
+        }
+        if (step.name === 'test') await this.attachReport(run, result, volume, plan, signal);
       }
     } finally {
-      await docker(['volume', 'rm', '--force', volume]);
+      const removal = await docker(['volume', 'rm', '--force', volume]);
+      if (removal.exitCode !== 0) this.logger.warn('A volume could not be removed', { volume, error: removal.stderr.trim() });
     }
   }
 
-  private async copyIn(root: string, volume: string, plan: ProjectPlan, files: string[]): Promise<void> {
+  private async copyIn(
+    root: string,
+    volume: string,
+    plan: ProjectPlan,
+    files: string[],
+    signal: AbortSignal
+  ): Promise<void> {
     // ! Docker gives a new volume the permissions of the image folder it is first mounted on, and /var/tmp is world-writable
     const mountPoint = '/var/tmp';
     const outcome = await this.sandbox.run({
@@ -178,18 +239,26 @@ export class ProjectRunner {
         `mkdir ${mountPoint}/project ${mountPoint}/home`,
         `tar -C /src --null --no-recursion --files-from=/tmp/files -cf - | tar -C ${mountPoint}/project -xf -`
       ].join(' && ')],
-      runTimeout: HELPER_TIMEOUT_MS
+      runTimeout: HELPER_TIMEOUT_MS,
+      signal
     });
     if (outcome.status !== 'exit' || outcome.exitCode !== 0) {
       throw new Error(`The project could not be copied into the sandbox: ${outcome.stderr.trim() || outcome.status}`);
     }
   }
 
-  private async attachReport(run: ProjectRun, step: StepResult, volume: string, plan: ProjectPlan): Promise<void> {
+  private async attachReport(
+    run: ProjectRun,
+    step: StepResult,
+    volume: string,
+    plan: ProjectPlan,
+    signal: AbortSignal
+  ): Promise<void> {
     if (!plan.readReport || !plan.parseReport) return;
     const outcome = await this.runStep(volume, plan, plan.readReport, {
       runTimeout: HELPER_TIMEOUT_MS,
-      maxOutput: MAX_REPORT_BYTES
+      maxOutput: MAX_REPORT_BYTES,
+      signal
     });
     if (outcome.status !== 'exit' || outcome.exitCode !== 0) return;
     try {
@@ -208,7 +277,7 @@ export class ProjectRunner {
     volume: string,
     plan: ProjectPlan,
     command: string[],
-    options: Pick<SandboxJob, 'runTimeout' | 'network' | 'maxOutput' | 'env'>
+    options: Pick<SandboxJob, 'runTimeout' | 'network' | 'maxOutput' | 'env' | 'signal'>
   ): Promise<SandboxOutcome> {
     return this.sandbox.run({
       ...this.baseJob(plan),
@@ -242,21 +311,15 @@ export class ProjectRunner {
     return outcome.status === 'exit' && outcome.exitCode === 0 ? 'passed' : 'failed';
   }
 
-  private async removeExpiredVolumes(): Promise<void> {
-    const listing = await this.requireDocker([
-      'volume', 'ls', '--filter', `label=${EXPIRY_LABEL}`, '--format', `{{.Name}} {{.Label "${EXPIRY_LABEL}"}}`
+  private async createVolume(name: string): Promise<void> {
+    const outcome = await docker([
+      'volume', 'create',
+      '--label', `${EXPIRY_LABEL}=${Date.now() + VOLUME_LIFETIME_MS}`,
+      '--label', `${OWNER_LABEL}=${ownerId}`,
+      name
     ]);
-    for (const line of listing.split('\n').filter(Boolean)) {
-      const [name, expires] = line.split(' ');
-      if (Number(expires) < Date.now()) await docker(['volume', 'rm', name]);
-    }
-  }
-
-  private async requireDocker(args: string[]): Promise<string> {
-    const outcome = await docker(args);
     if (outcome.exitCode !== 0) {
-      throw new Error(`docker ${args[0]} ${args[1]} failed: ${outcome.stderr.trim() || 'timed out'}`);
+      throw new Error(`docker volume create failed: ${outcome.stderr.trim() || 'timed out'}`);
     }
-    return outcome.stdout;
   }
 }

@@ -127,7 +127,12 @@ function nonEmptyLines(output: string, fallback: string): string[] {
   return lines.length > 0 ? lines : [fallback];
 }
 
-export async function checkSnippet(code: string, languageName: string, sandbox: Sandbox): Promise<string[]> {
+export async function checkSnippet(
+  code: string,
+  languageName: string,
+  sandbox: Sandbox,
+  signal?: AbortSignal
+): Promise<string[]> {
   const name = languageName.toLowerCase();
   const language = getLanguage(name);
 
@@ -145,7 +150,8 @@ export async function checkSnippet(code: string, languageName: string, sandbox: 
     code,
     run: language.check(fileName, code),
     compileTimeout: 0,
-    runTimeout: CHECK_TIMEOUT_MS
+    runTimeout: CHECK_TIMEOUT_MS,
+    signal
   });
   if (outcome.status !== 'exit') throw new Error(`Validation did not finish: ${outcome.status}`);
   return outcome.exitCode === 0 ? [] : nonEmptyLines(outcome.stderr, `Exited with code ${outcome.exitCode}`);

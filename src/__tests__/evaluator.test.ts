@@ -1,4 +1,5 @@
 import { CodeEvaluator } from '../core/evaluator';
+import { ownFolder } from '../core/leftovers';
 import { Logger } from '../utils/logger';
 import { ServerConfig } from '../types';
 import fs from 'fs-extra';
@@ -25,7 +26,7 @@ describe('CodeEvaluator', () => {
   });
 
   afterEach(async () => {
-    await evaluator.cleanup();
+    await evaluator.close();
     await fs.remove(tempDir);
   });
 
@@ -56,7 +57,7 @@ describe('CodeEvaluator', () => {
         }]
       });
 
-      const workspaceDir = path.join(tempDir, submission.id);
+      const workspaceDir = path.join(ownFolder(tempDir), submission.id);
       const fileExists = await fs.pathExists(path.join(workspaceDir, 'test.js'));
       expect(fileExists).toBe(true);
     });
@@ -176,7 +177,7 @@ describe('CodeEvaluator', () => {
       const { id } = await evaluator.submitCode({
         files: [{ path: 'a/..b/.env', content: 'x', language: 'text' }]
       });
-      expect(await fs.readFile(path.join(tempDir, id, 'a/..b/.env'), 'utf8')).toBe('x');
+      expect(await fs.readFile(path.join(ownFolder(tempDir), id, 'a/..b/.env'), 'utf8')).toBe('x');
     });
   });
 
@@ -186,8 +187,8 @@ describe('CodeEvaluator', () => {
         files: [{ path: 'data/input.txt', content: 'submitted', language: 'text' }]
       });
       const [result] = await evaluator.runTests(id, [{ name: language, testCode, language, timeout }]);
-      expect(await fs.readdir(path.join(tempDir, id))).toEqual(['data']);
-      expect(await fs.readFile(path.join(tempDir, id, 'data/input.txt'), 'utf8')).toBe('submitted');
+      expect(await fs.readdir(path.join(ownFolder(tempDir), id))).toEqual(['data']);
+      expect(await fs.readFile(path.join(ownFolder(tempDir), id, 'data/input.txt'), 'utf8')).toBe('submitted');
       return result;
     };
 

@@ -45,7 +45,8 @@ export function runProcess(
   options: { timeout: number; input?: string; maxOutput?: number }
 ): Promise<ProcessOutcome> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: 'pipe', env: process.env });
+    // ! detached, so that Ctrl-C reaches only the server, which still needs its docker commands to clean up
+    const child = spawn(command, args, { stdio: 'pipe', env: process.env, detached: true });
     const limit = options.maxOutput ?? DEFAULT_MAX_OUTPUT;
     const stdout = new BoundedOutput(limit);
     const stderr = new BoundedOutput(limit);

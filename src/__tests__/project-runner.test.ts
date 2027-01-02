@@ -2,7 +2,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs-extra';
 import os from 'os';
 import path from 'path';
-import { ProjectRunner, RunOptions, StepResult } from '../core/project-runner';
+import { ProjectRunner, RunOptions, StepResult, runSucceeded } from '../core/project-runner';
 import { Sandbox } from '../core/sandbox';
 import { Logger } from '../utils/logger';
 import { itWith } from './support/docker';
@@ -22,7 +22,7 @@ socket.on('timeout', () => finish(false));
 `;
 
 describe('ProjectRunner', () => {
-  const runner = new ProjectRunner(new Sandbox(3), new Logger('error'));
+  const runner = new ProjectRunner(new Sandbox(3), new Logger('error'), path.join(os.tmpdir(), 'proofrun-no-workspace'));
   let root: string;
 
   const run = async (files: Record<string, string>, options?: RunOptions) => {
@@ -105,10 +105,31 @@ describe('ProjectRunner', () => {
     expect(result.tests?.[1].message).toContain('bad value');
   }, 100000);
 
+  itWith('javascript')('cancels a run and leaves a finished one unchanged', async () => {
+    await fs.outputFile(path.join(root, 'package.json'), JSON.stringify({ scripts: { build: 'sleep 60', test: 'exit 0' } }));
+    const runId = await runner.start(root);
+    while (runner.get(runId).steps.length === 0) await runner.wait(runId, 100);
+    expect((await runner.wait(runId, 90000, { signal: AbortSignal.abort() })).status).toBe('running');
+
+    runner.cancel(runId);
+    const result = await runner.wait(runId, 10000);
+    expect(result.status).toBe('cancelled');
+    expect(runSucceeded(result)).toBe(false);
+    expect(result.steps.map(step => [step.name, step.status])).toEqual([
+      ['install', 'passed'], ['build', 'skipped'], ['test', 'skipped']
+    ]);
+    expect(volumes(runId)).toBe('');
+
+    const finished = await run({ 'package.json': JSON.stringify({ scripts: { test: 'exit 0' } }) });
+    runner.cancel(finished.runId);
+    expect((await runner.wait(finished.runId, 1000)).status).toBe('finished');
+  }, 100000);
+
   it('rejects unusable paths and unknown runs', async () => {
     await expect(runner.start('relative/path')).rejects.toThrow('must be absolute');
     await expect(runner.start(path.join(root, 'missing'))).rejects.toThrow('does not exist');
     await expect(runner.start(root)).rejects.toThrow('No supported project');
+    expect(() => runner.cancel('missing')).toThrow('Project run not found');
     await expect(runner.wait('missing', 1)).rejects.toThrow('Project run not found');
   });
 });

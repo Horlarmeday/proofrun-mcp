@@ -203,7 +203,7 @@ function createServer(): { server: McpServer; close: () => Promise<void> } {
   });
 
   server.registerTool('analyze_project_structure', {
-    description: 'Analyze project structure and detect frameworks',
+    description: 'Detect frameworks and the database from declared dependencies. Include the manifests (package.json, requirements.txt, pyproject.toml, go.mod, pom.xml, build.gradle) and any Prisma schema: what they do not declare is reported as unknown or null.',
     inputSchema: schemas.analyzeStructure.input,
     outputSchema: schemas.analyzeStructure.output,
     annotations: READ_ONLY

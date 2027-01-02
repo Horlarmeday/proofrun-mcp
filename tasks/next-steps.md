@@ -11,17 +11,15 @@ Written 2027-01-02. History, decisions and evidence for the finished work are in
 
 ## Build next
 
-Suggested order: item 2 first, because it fixes an existing weakness.
+Suggested order: item 3 next.
 
 ### 1. Cleanup and cancel (done)
 
 - [x] Finished on 2027-01-02. See [cleanup-and-cancel.md](cleanup-and-cancel.md)
 
-### 2. Better framework detection (medium, M)
+### 2. Better framework detection (done)
 
-- [ ] Read dependencies from parsed manifests in `src/core/project-analyzer.ts` instead of searching text. For example, any file containing "pg" counts as PostgreSQL, and any package name containing "react" counts as React
-
-Accept: tests with misleading names and comments give the right answer.
+- [x] Finished on 2027-01-02. See [framework-detection.md](framework-detection.md)
 
 ### 3. Save results (high, M)
 

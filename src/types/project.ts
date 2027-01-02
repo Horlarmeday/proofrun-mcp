@@ -9,20 +9,20 @@ export interface ProjectStructure {
     directory: string;
     files: ProjectFile[];
     framework: FrontendFramework;
-    packageJson?: any;
+    packageJson?: Record<string, unknown>;
   } | null;
   backend: {
     directory: string;
     files: ProjectFile[];
     framework: BackendFramework;
-    packageJson?: any;
+    packageJson?: Record<string, unknown>;
   } | null;
   database: DatabaseType | null;
   config: ProjectFile[];
   tests: ProjectFile[];
   docs: ProjectFile[];
   isFullStack: boolean;
-  rootPackageJson?: any;
+  rootPackageJson?: Record<string, unknown>;
 }
 
 export interface FrontendFramework {
@@ -33,7 +33,7 @@ export interface FrontendFramework {
 }
 
 export interface BackendFramework {
-  name: 'express' | 'fastify' | 'koa' | 'nestjs' | 'django' | 'flask' | 'fastapi' | 'spring' | 'gin' | 'echo' | 'fiber' | 'unknown';
+  name: 'nextjs' | 'express' | 'fastify' | 'koa' | 'nestjs' | 'django' | 'flask' | 'fastapi' | 'spring' | 'gin' | 'echo' | 'fiber' | 'unknown';
   version?: string;
   language: 'javascript' | 'typescript' | 'python' | 'java' | 'go' | 'rust' | 'unknown';
   testFramework?: 'jest' | 'mocha' | 'pytest' | 'junit' | 'go-test' | 'unknown';

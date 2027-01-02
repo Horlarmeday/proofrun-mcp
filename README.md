@@ -54,7 +54,7 @@ The server communicates over stdio only. Logs go to stderr.
 | `run_tests` | **Yes** | Run test programs inside that workspace |
 | `get_results` | No | Return past results, success rate and timings |
 | `validate_code` | No | Check one snippet's syntax |
-| `analyze_project_structure` | No | Detect frameworks, database, tests and docs |
+| `analyze_project_structure` | No | Detect frameworks and database from declared dependencies, and count tests and docs |
 | `evaluate_fullstack_project` | No | Structure, syntax problems and the list of PRD requirements |
 
 ### Running a project

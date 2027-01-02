@@ -73,6 +73,27 @@ describe('ProjectRunner', () => {
     expect(online.steps[2].note).toContain('always off');
   }, 100000);
 
+  itWith('javascript')('gives placeholder variables to every step except install', async () => {
+    const expectValue = (value: string) =>
+      `node -e "process.exit(String(process.env.DATABASE_URL) === '${value}' ? 0 : 1)"`;
+    const result = await run({
+      'package.json': JSON.stringify({
+        scripts: { postinstall: expectValue('undefined'), build: expectValue('fake=1 a'), test: expectValue('fake=1 a') }
+      })
+    }, { env: { DATABASE_URL: 'fake=1 a' } });
+    expect(result.steps.map(step => [step.name, step.status])).toEqual([
+      ['install', 'passed'], ['build', 'passed'], ['test', 'passed']
+    ]);
+    expect(result.placeholderEnv).toEqual(['DATABASE_URL']);
+  }, 100000);
+
+  itWith('javascript')('rejects variables that would change the sandbox', async () => {
+    const files = { 'package.json': '{}' };
+    await expect(run(files, { env: { HOME: '/x' } })).rejects.toThrow('HOME is set by the sandbox');
+    await expect(run(files, { env: { PATH: '/x' } })).rejects.toThrow('PATH is set by the sandbox');
+    await expect(run(files, { env: { 'A-B': '1' } })).rejects.toThrow('Invalid environment variable name');
+  });
+
   itWith('go')('reports each Go test', async () => {
     const result = await run({
       'go.mod': 'module example\n\ngo 1.25\n',

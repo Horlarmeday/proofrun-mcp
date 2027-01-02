@@ -126,6 +126,7 @@ const projectRunOutput = {
   ecosystem: z.string(),
   success: z.boolean().nullable().describe('True when every step passed; null while running'),
   withheldFiles: z.array(z.string()).describe('Files that look like secrets and were not copied into the sandbox'),
+  placeholderEnv: z.array(z.string()).describe('Names of the environment variables that were given placeholder values'),
   steps: z.array(z.object({
     name: z.string(),
     command: z.string(),
@@ -157,7 +158,9 @@ export const runProject = {
   input: {
     path: z.string().min(1).describe('Absolute path of the project folder'),
     allowBuildNetwork: z.boolean().optional()
-      .describe('Keep the network on during the build step, for builds that download files. Off by default. Ask the user first')
+      .describe('Keep the network on during the build step, for builds that download files. Off by default. Ask the user first'),
+    env: z.record(z.string(), z.string()).optional()
+      .describe('Placeholder environment variables for every step except install, such as a fake DATABASE_URL. Never pass real secrets')
   },
   output: projectRunOutput
 };

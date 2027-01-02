@@ -30,6 +30,7 @@ export interface StepResult {
 
 export interface RunOptions {
   allowBuildNetwork?: boolean;
+  env?: Record<string, string>;
 }
 
 export interface ProjectRun {
@@ -40,6 +41,7 @@ export interface ProjectRun {
   finishedAt?: string;
   ecosystem: ProjectPlan['ecosystem'];
   withheldFiles: string[];
+  placeholderEnv: string[];
   steps: StepResult[];
   tests: TestReport['tests'] | null;
 }
@@ -68,6 +70,7 @@ export class ProjectRunner {
       throw new Error(`The project path is not a folder: ${projectPath}`);
     }
     const plan = await planProject(root);
+    this.checkEnvironment(options.env ?? {}, plan);
     await this.sandbox.requireImage(getLanguage(plan.language).image, plan.language);
     const files = await listProjectFiles(root);
 
@@ -77,6 +80,7 @@ export class ProjectRunner {
       status: 'running',
       ecosystem: plan.ecosystem,
       withheldFiles: files.withheld,
+      placeholderEnv: Object.keys(options.env ?? {}),
       steps: [],
       tests: null
     };
@@ -135,6 +139,7 @@ export class ProjectRunner {
         const network = step.name === 'install' || (step.name === 'build' && options.allowBuildNetwork === true);
         const outcome = await this.runStep(volume, plan, step.command, {
           network,
+          env: step.name === 'install' ? undefined : options.env,
           runTimeout: STEP_TIMEOUT_MS
         });
         const result: StepResult = {
@@ -203,17 +208,29 @@ export class ProjectRunner {
     volume: string,
     plan: ProjectPlan,
     command: string[],
-    options: Pick<SandboxJob, 'runTimeout' | 'network' | 'maxOutput'>
+    options: Pick<SandboxJob, 'runTimeout' | 'network' | 'maxOutput' | 'env'>
   ): Promise<SandboxOutcome> {
     return this.sandbox.run({
       ...this.baseJob(plan),
       ...options,
       volume: { name: volume, path: '/work' },
       workdir: PROJECT_DIR,
-      env: { ...plan.env, HOME: HOME_DIR, CI: 'true' },
+      env: { ...options.env, ...this.ownEnvironment(plan) },
       memory: PROJECT_MEMORY,
       run: command
     });
+  }
+
+  private ownEnvironment(plan: ProjectPlan): Record<string, string> {
+    return { ...plan.env, HOME: HOME_DIR, CI: 'true' };
+  }
+
+  private checkEnvironment(env: Record<string, string>, plan: ProjectPlan): void {
+    const reserved = new Set([...Object.keys(this.ownEnvironment(plan)), 'PATH']);
+    for (const name of Object.keys(env)) {
+      if (!/^[A-Za-z_]\w*$/.test(name)) throw new Error(`Invalid environment variable name: ${name}`);
+      if (reserved.has(name)) throw new Error(`${name} is set by the sandbox and cannot be changed`);
+    }
   }
 
   private baseJob(plan: ProjectPlan): Pick<SandboxJob, 'image' | 'language' | 'compileTimeout'> {

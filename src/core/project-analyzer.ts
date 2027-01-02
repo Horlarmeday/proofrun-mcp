@@ -1,10 +1,44 @@
-import { ProjectFile, ProjectStructure, FrontendFramework, BackendFramework, DatabaseType } from '../types/project.js';
+import { BackendFramework, DatabaseType, FrontendFramework, ProjectFile, ProjectStructure } from '../types/project.js';
 import { Logger } from '../utils/logger.js';
+import { Manifest, isProjectSource, readManifests } from './manifests.js';
+import {
+  BACKEND_FRAMEWORKS, BACKEND_TESTS, BUILD_TOOLS, DATABASES, FRONTEND_FRAMEWORKS, FRONTEND_TESTS, ORMS, findDeclared
+} from './signatures.js';
+
+const FRONTEND_NAMES = [
+  'frontend', 'client', 'web', 'app', 'ui', 'www', 'public-ui',
+  'react-app', 'vue-app', 'angular-app', 'next-app', 'nuxt-app'
+];
+const BACKEND_NAMES = [
+  'backend', 'server', 'api', 'service', 'services', 'app-server',
+  'express-server', 'node-server', 'django-app', 'flask-app'
+];
+const SERVER_FILE = /^(server|app|index)\.[jt]s$|^(main|wsgi|asgi)\.py$|^main\.go$/;
+const NEXT_API_ROUTES = [
+  { directory: 'app/api', route: /\/route\.[jt]sx?$/ },
+  { directory: 'src/app/api', route: /\/route\.[jt]sx?$/ },
+  { directory: 'pages/api', route: /\.[jt]sx?$/ },
+  { directory: 'src/pages/api', route: /\.[jt]sx?$/ }
+];
+const PRISMA_PROVIDERS: Record<string, DatabaseType['name']> = {
+  postgresql: 'postgresql', postgres: 'postgresql', mysql: 'mysql', mongodb: 'mongodb', sqlite: 'sqlite'
+};
+
+interface Project {
+  files: ProjectFile[];
+  directories: string[];
+  manifests: Manifest[];
+}
+
+const join = (directory: string, name: string): string => directory === '' ? name : `${directory}/${name}`;
+const baseName = (file: string): string => file.split('/').pop()?.toLowerCase() ?? '';
+const count = (signals: boolean[]): number => signals.filter(Boolean).length;
 
 export class ProjectAnalyzer {
   constructor(private logger: Logger) {}
 
-  analyzeProjectStructure(files: ProjectFile[]): ProjectStructure {
+  analyzeProjectStructure(submitted: ProjectFile[]): ProjectStructure {
+    const files = submitted.map(file => ({ ...file, path: file.path.replace(/^(\.\/)+/, '') }));
     this.logger.info('Starting project structure analysis', { fileCount: files.length });
 
     const structure: ProjectStructure = {
@@ -18,39 +52,29 @@ export class ProjectAnalyzer {
       rootPackageJson: undefined
     };
 
-    // Detect potential frontend and backend directories
-    const directories = this.extractDirectories(files);
-    const frontendDir = this.detectFrontendDirectory(directories, files);
-    const backendDir = this.detectBackendDirectory(directories, files);
+    const project: Project = { files, directories: this.extractDirectories(files), manifests: readManifests(files, this.logger) };
+    const frontendDir = this.detectFrontendDirectory(project);
+    const backendDir = this.detectBackendDirectory(project, frontendDir);
 
     // Analyze frontend
     if (frontendDir !== null) {
-      structure.frontend = this.analyzeFrontend(frontendDir, this.filesIn(frontendDir, files, backendDir));
+      structure.frontend = this.analyzeFrontend(project, frontendDir, this.filesIn(frontendDir, files, backendDir));
     }
 
     // Analyze backend
     if (backendDir !== null) {
-      structure.backend = this.analyzeBackend(backendDir, this.filesIn(backendDir, files, frontendDir));
+      structure.backend = this.analyzeBackend(project, backendDir, this.filesIn(backendDir, files, frontendDir));
     }
 
     // Analyze database
-    structure.database = this.analyzeDatabase(files);
+    structure.database = this.analyzeDatabase(project);
 
     // Categorize remaining files
     structure.config = this.extractConfigFiles(files);
     structure.tests = this.extractTestFiles(files);
     structure.docs = this.extractDocumentationFiles(files);
 
-    // Check for root package.json
-    const rootPackageJson = files.find(f => f.path === 'package.json' || f.path === './package.json');
-    if (rootPackageJson) {
-      try {
-        structure.rootPackageJson = JSON.parse(rootPackageJson.content);
-      } catch (error) {
-        this.logger.warn('Failed to parse root package.json', error);
-      }
-    }
-
+    structure.rootPackageJson = project.manifests.find(m => m.directory === '' && m.packageJson)?.packageJson;
     structure.isFullStack = !!(structure.frontend && structure.backend);
 
     this.logger.info('Project structure analysis complete', {
@@ -82,413 +106,183 @@ export class ProjectAnalyzer {
     return Array.from(directories);
   }
 
-  private detectFrontendDirectory(directories: string[], files: ProjectFile[]): string | null {
-    // Check if root directory is a frontend project first
-    if (this.isFrontendDirectory('', files)) {
-      return '';
-    }
-
-    // Common frontend directory names (order matters - more specific first)
-    const frontendPatterns = [
-      'frontend', 'client', 'web', 'app', 'ui', 'www', 'public-ui',
-      'react-app', 'vue-app', 'angular-app', 'next-app', 'nuxt-app'
-    ];
-
-    // Look for exact matches first
-    for (const pattern of frontendPatterns) {
-      if (directories.includes(pattern)) {
-        if (this.isFrontendDirectory(pattern, files)) {
-          return pattern;
-        }
-      }
-    }
-
-    // Look for subdirectories that might be frontend
-    for (const dir of directories) {
-      const dirName = dir.split('/').pop()?.toLowerCase() || '';
-      if (frontendPatterns.some(pattern => dirName.includes(pattern))) {
-        if (this.isFrontendDirectory(dir, files)) {
-          return dir;
-        }
-      }
-    }
-
-    return null;
+  private named(directories: string[], names: string[]): string[] {
+    const exact = names.filter(name => directories.includes(name));
+    const similar = directories.filter(directory => names.some(name => baseName(directory).includes(name)));
+    return Array.from(new Set([...exact, ...similar])).filter(directory => isProjectSource(`${directory}/`));
   }
 
-  private detectBackendDirectory(directories: string[], files: ProjectFile[]): string | null {
-    // Common backend directory names
-    const backendPatterns = [
-      'backend', 'server', 'api', 'service', 'services', 'app-server',
-      'express-server', 'node-server', 'django-app', 'flask-app'
-    ];
-
-    // Look for exact matches first
-    for (const pattern of backendPatterns) {
-      if (directories.includes(pattern)) {
-        if (this.isBackendDirectory(pattern, files)) {
-          return pattern;
-        }
-      }
-    }
-
-    // Look for subdirectories that might be backend
-    for (const dir of directories) {
-      const dirName = dir.split('/').pop()?.toLowerCase() || '';
-      if (backendPatterns.some(pattern => dirName.includes(pattern))) {
-        if (this.isBackendDirectory(dir, files)) {
-          return dir;
-        }
-      }
-    }
-
-    // Check if root directory is a backend project (only if no frontend detected)
-    if (this.isBackendDirectory('', files) && !this.isFrontendDirectory('', files)) {
-      return '';
-    }
-
-    return null;
+  private own({ manifests }: Project, directory: string): Manifest[] {
+    return manifests.filter(manifest => manifest.directory === directory);
   }
 
-  private isFrontendDirectory(directory: string, files: ProjectFile[]): boolean {
-    const dirFiles = files.filter(f =>
-      directory === '' ? !f.path.includes('/') || f.path.startsWith('./')
-                      : f.path.startsWith(directory + '/')
-    );
-
-    // Check for frontend indicators
-    const indicators = {
-      packageJson: false,
-      htmlFiles: false,
-      componentFiles: false,
-      frontendDeps: false,
-      buildConfig: false
-    };
-
-    for (const file of dirFiles) {
-      const fileName = file.path.split('/').pop()?.toLowerCase() || '';
-      const content = file.content.toLowerCase();
-
-      // Package.json with frontend dependencies
-      if (fileName === 'package.json') {
-        indicators.packageJson = true;
-        const frontendKeywords = ['react', 'vue', 'angular', 'svelte', 'next', 'nuxt', 'vite', 'webpack'];
-        if (frontendKeywords.some(keyword => content.includes(keyword))) {
-          indicators.frontendDeps = true;
-        }
-      }
-
-      // HTML files
-      if (fileName.endsWith('.html') || fileName === 'index.html') {
-        indicators.htmlFiles = true;
-      }
-
-      // Component files
-      if (fileName.endsWith('.jsx') || fileName.endsWith('.tsx') || fileName.endsWith('.vue') ||
-          fileName.endsWith('.svelte') || content.includes('component') || content.includes('import react')) {
-        indicators.componentFiles = true;
-      }
-
-      // Build configuration files
-      if (['vite.config.js', 'webpack.config.js', 'next.config.js', 'nuxt.config.js'].includes(fileName)) {
-        indicators.buildConfig = true;
-      }
-    }
-
-    // Must have at least 2 indicators to be considered frontend
-    const indicatorCount = Object.values(indicators).filter(Boolean).length;
-    return indicatorCount >= 2;
+  private nearest(project: Project, directory: string, ecosystem?: Manifest['ecosystem']): Manifest[] {
+    const found = this.own(project, directory).filter(manifest => !ecosystem || manifest.ecosystem === ecosystem);
+    if (found.length > 0 || directory === '') return found;
+    return this.nearest(project, directory.split('/').slice(0, -1).join('/'), ecosystem);
   }
 
-  private isBackendDirectory(directory: string, files: ProjectFile[]): boolean {
-    const dirFiles = files.filter(f =>
-      directory === '' ? !f.path.includes('/') || f.path.startsWith('./')
-                      : f.path.startsWith(directory + '/')
-    );
-
-    // Check for backend indicators
-    const indicators = {
-      serverFile: false,
-      apiFiles: false,
-      backendDeps: false,
-      dbConnection: false,
-      routeFiles: false
-    };
-
-    for (const file of dirFiles) {
-      const fileName = file.path.split('/').pop()?.toLowerCase() || '';
-      const content = file.content.toLowerCase();
-
-      // Server files
-      if (['server.js', 'server.ts', 'app.js', 'app.ts', 'main.py', 'wsgi.py', 'main.go'].includes(fileName) ||
-          /(?:require\(|from )['"](?:express|fastify|koa|@nestjs\/core)['"]/.test(content)) {
-        indicators.serverFile = true;
-      }
-
-      // API-related files
-      if (file.path.includes('/api/') || file.path.includes('/routes/') ||
-          file.path.includes('/controllers/') || file.path.includes('/handlers/')) {
-        indicators.apiFiles = true;
-      }
-
-      // Route files
-      if (fileName.includes('route') || fileName.includes('controller') || fileName.includes('handler')) {
-        indicators.routeFiles = true;
-      }
-
-      // Package.json with backend dependencies
-      if (fileName === 'package.json') {
-        const backendKeywords = ['express', 'fastify', 'koa', 'nestjs', 'cors', 'helmet'];
-        if (backendKeywords.some(keyword => content.includes(keyword))) {
-          indicators.backendDeps = true;
-        }
-      }
-
-      // Database connections
-      if (content.includes('mongoose') || content.includes('prisma') || content.includes('sequelize') ||
-          content.includes('database') || content.includes('connection') || content.includes('mongodb') ||
-          content.includes('postgresql') || content.includes('mysql')) {
-        indicators.dbConnection = true;
-      }
-
-      // Python backend indicators
-      if (fileName === 'requirements.txt' || fileName === 'pyproject.toml') {
-        const pythonBackendKeywords = ['django', 'flask', 'fastapi', 'uvicorn', 'gunicorn'];
-        if (pythonBackendKeywords.some(keyword => content.includes(keyword))) {
-          indicators.backendDeps = true;
-        }
-      }
-
-      // Go backend indicators
-      if (fileName === 'go.mod') {
-        const goBackendKeywords = ['gin', 'echo', 'fiber', 'mux', 'chi'];
-        if (goBackendKeywords.some(keyword => content.includes(keyword))) {
-          indicators.backendDeps = true;
-        }
-      }
-    }
-
-    // Must have at least 2 indicators to be considered backend
-    const indicatorCount = Object.values(indicators).filter(Boolean).length;
-    return indicatorCount >= 2;
+  private hasConfig({ files }: Project, directory: string, tool: string): boolean {
+    const prefix = join(directory, `${tool}.config.`);
+    return files.some(file => file.path.startsWith(prefix) && /^[cm]?[jt]s$/.test(file.path.slice(prefix.length)));
   }
 
-  private analyzeFrontend(directory: string, frontendFiles: ProjectFile[]) {
-    const framework = this.detectFrontendFramework(frontendFiles);
-    let packageJson;
+  private filesForSignals({ files }: Project, directory: string): ProjectFile[] {
+    return files.filter(file => directory === '' ? !file.path.includes('/') : file.path.startsWith(`${directory}/`));
+  }
 
-    const packageFile = frontendFiles.find(f => f.path.endsWith('package.json'));
-    if (packageFile) {
-      try {
-        packageJson = JSON.parse(packageFile.content);
-      } catch (error) {
-        this.logger.warn('Failed to parse frontend package.json', error);
-      }
+  private detectFrontendDirectory(project: Project): string | null {
+    const named = this.named(project.directories, FRONTEND_NAMES);
+    const packages = project.manifests.map(manifest => manifest.directory).sort();
+    const declared = ['', ...named, ...packages].find(directory => this.declaresFrontend(project, directory));
+    if (declared !== undefined) return declared;
+
+    const rootIsBackend = this.declaresBackend(project, '');
+    return [...(rootIsBackend ? [] : ['']), ...named].find(directory => this.looksLikeFrontend(project, directory)) ?? null;
+  }
+
+  private declaresFrontend(project: Project, directory: string): boolean {
+    return findDeclared(FRONTEND_FRAMEWORKS, this.own(project, directory)).length > 0 ||
+      this.hasConfig(project, directory, 'next') || this.hasConfig(project, directory, 'nuxt');
+  }
+
+  private looksLikeFrontend(project: Project, directory: string): boolean {
+    const files = this.filesForSignals(project, directory);
+    const html = files.some(file => file.path.endsWith('.html'));
+    const components = files.some(file => /\.(jsx|tsx|vue|svelte)$/.test(file.path));
+    const tooling = this.own(project, directory).some(manifest => manifest.ecosystem === 'node') ||
+      this.hasConfig(project, directory, 'vite') || this.hasConfig(project, directory, 'webpack');
+    return count([html, components, tooling]) >= 2;
+  }
+
+  private detectBackendDirectory(project: Project, frontendDir: string | null): string | null {
+    const other = (directory: string) => directory !== frontendDir;
+    const named = this.named(project.directories, BACKEND_NAMES).filter(other);
+    const packages = project.manifests.map(manifest => manifest.directory).filter(other).sort();
+    const declares = (directory: string) => this.declaresBackend(project, directory);
+    const rootDeclares = declares('');
+
+    return named.find(declares) ??
+      this.nextApiDirectory(project) ??
+      (rootDeclares ? undefined : packages.find(declares)) ??
+      named.find(directory => this.looksLikeBackend(project, directory)) ??
+      (other('') && (rootDeclares || this.looksLikeBackend(project, '')) ? '' : undefined) ??
+      packages.find(declares) ??
+      null;
+  }
+
+  private declaresBackend(project: Project, directory: string): boolean {
+    return findDeclared(BACKEND_FRAMEWORKS, this.own(project, directory)).length > 0;
+  }
+
+  private nextApiDirectory(project: Project): string | undefined {
+    for (const directory of ['', ...project.directories]) {
+      if (!this.isNextApp(project, directory)) continue;
+      const api = NEXT_API_ROUTES.find(({ directory: routes, route }) => project.files.some(file =>
+        file.path.startsWith(`${join(directory, routes)}/`) && route.test(file.path)));
+      if (api) return join(directory, api.directory);
     }
+    return undefined;
+  }
 
+  private isNextApp(project: Project, directory: string): boolean {
+    return isProjectSource(`${directory}/`) &&
+      (findDeclared(FRONTEND_FRAMEWORKS, this.own(project, directory)).includes('nextjs') || this.hasConfig(project, directory, 'next'));
+  }
+
+  private looksLikeBackend(project: Project, directory: string): boolean {
+    const files = this.filesForSignals(project, directory);
+    const own = this.own(project, directory);
+    return count([
+      files.some(file => SERVER_FILE.test(baseName(file.path))),
+      files.some(file => /\/(api|routes|controllers|handlers)\//.test(file.path)),
+      files.some(file => /route|controller|handler/.test(baseName(file.path))),
+      directory !== '' && own.length > 0,
+      findDeclared(DATABASES, own).length > 0,
+      findDeclared(BACKEND_FRAMEWORKS, this.nearest(project, directory)).length > 0
+    ]) >= 2;
+  }
+
+  private analyzeFrontend(project: Project, directory: string, files: ProjectFile[]) {
+    const manifests = this.nearest(project, directory, 'node');
     return {
       directory,
-      files: frontendFiles,
-      framework,
-      packageJson
+      files,
+      framework: this.detectFrontendFramework(project, directory, files, manifests),
+      packageJson: manifests[0]?.packageJson
     };
   }
 
-  private analyzeBackend(directory: string, backendFiles: ProjectFile[]) {
-    const framework = this.detectBackendFramework(backendFiles);
-    let packageJson;
+  private detectFrontendFramework(
+    project: Project, directory: string, files: ProjectFile[], manifests: Manifest[]
+  ): FrontendFramework {
+    const configured = (tool: string) => this.hasConfig(project, directory, tool);
+    const hasFile = (extension: string) => files.some(file => file.path.endsWith(extension));
+    const withoutLibraries = manifests.length > 0 &&
+      manifests.every(({ packageJson }) => packageJson && Object.keys(packageJson.dependencies ?? {}).length === 0);
 
-    const packageFile = backendFiles.find(f => f.path.endsWith('package.json'));
-    if (packageFile) {
-      try {
-        packageJson = JSON.parse(packageFile.content);
-      } catch (error) {
-        this.logger.warn('Failed to parse backend package.json', error);
-      }
-    }
+    const fromFiles = (): FrontendFramework['name'] => {
+      if (hasFile('.vue')) return 'vue';
+      if (hasFile('.svelte')) return 'svelte';
+      return withoutLibraries && hasFile('.html') && !hasFile('.jsx') && !hasFile('.tsx') ? 'vanilla' : 'unknown';
+    };
+    const fromConfig = configured('next') ? 'nextjs' : configured('nuxt') ? 'nuxt' : undefined;
+    const name = fromConfig ?? findDeclared(FRONTEND_FRAMEWORKS, manifests)[0] ?? fromFiles();
 
     return {
-      directory,
-      files: backendFiles,
-      framework,
-      packageJson
+      name,
+      buildTool: findDeclared(BUILD_TOOLS, manifests)[0] ??
+        (['vite', 'webpack', 'rollup'] as const).find(configured) ?? 'unknown',
+      testFramework: findDeclared(FRONTEND_TESTS, manifests)[0] ?? 'unknown'
     };
   }
 
-  private detectFrontendFramework(files: ProjectFile[]): FrontendFramework {
-    const framework: FrontendFramework = {
-      name: 'unknown',
-      buildTool: 'unknown',
-      testFramework: 'unknown'
-    };
-
-    const packageJson = files.find(f => f.path.endsWith('package.json'));
-    let dependencies = '';
-
-    if (packageJson) {
-      try {
-        const pkg = JSON.parse(packageJson.content);
-        dependencies = JSON.stringify({ ...pkg.dependencies, ...pkg.devDependencies });
-      } catch (error) {
-        this.logger.warn('Failed to parse package.json for framework detection', error);
-      }
-    }
-
-    // Detect framework
-    if (dependencies.includes('"next"') || files.some(f => f.path.includes('next.config'))) {
-      framework.name = 'nextjs';
-    } else if (dependencies.includes('"nuxt"') || files.some(f => f.path.includes('nuxt.config'))) {
-      framework.name = 'nuxt';
-    } else if (dependencies.includes('react') || files.some(f => f.content.includes('import React'))) {
-      framework.name = 'react';
-    } else if (dependencies.includes('vue') || files.some(f => f.path.endsWith('.vue'))) {
-      framework.name = 'vue';
-    } else if (dependencies.includes('@angular') || files.some(f => f.content.includes('import { Component }'))) {
-      framework.name = 'angular';
-    } else if (dependencies.includes('svelte') || files.some(f => f.path.endsWith('.svelte'))) {
-      framework.name = 'svelte';
-    } else if (files.some(f => f.path.endsWith('.html') && f.content.includes('<script>'))) {
-      framework.name = 'vanilla';
-    }
-
-    // Detect build tool
-    if (dependencies.includes('vite') || files.some(f => f.path.includes('vite.config'))) {
-      framework.buildTool = 'vite';
-    } else if (dependencies.includes('webpack') || files.some(f => f.path.includes('webpack.config'))) {
-      framework.buildTool = 'webpack';
-    } else if (dependencies.includes('parcel')) {
-      framework.buildTool = 'parcel';
-    } else if (dependencies.includes('rollup')) {
-      framework.buildTool = 'rollup';
-    }
-
-    // Detect test framework
-    if (dependencies.includes('vitest')) {
-      framework.testFramework = 'vitest';
-    } else if (dependencies.includes('jest')) {
-      framework.testFramework = 'jest';
-    } else if (dependencies.includes('cypress')) {
-      framework.testFramework = 'cypress';
-    } else if (dependencies.includes('playwright')) {
-      framework.testFramework = 'playwright';
-    }
-
-    return framework;
-  }
-
-  private detectBackendFramework(files: ProjectFile[]): BackendFramework {
+  private analyzeBackend(project: Project, directory: string, files: ProjectFile[]) {
+    const language = this.detectBackendLanguage(project, directory, files);
+    const ecosystem = language === 'javascript' || language === 'typescript' ? 'node' : language;
+    const manifests = ecosystem === 'unknown' || ecosystem === 'rust' ? [] : this.nearest(project, directory, ecosystem);
+    const declared = findDeclared(BACKEND_FRAMEWORKS, manifests)[0];
     const framework: BackendFramework = {
-      name: 'unknown',
-      language: 'unknown',
-      testFramework: 'unknown'
+      name: directory === this.nextApiDirectory(project) ? 'nextjs' : declared ?? 'unknown',
+      language,
+      testFramework: findDeclared(BACKEND_TESTS, manifests)[0] ?? 'unknown'
     };
-
-    // Detect language first
-    const hasJs = files.some(f => f.path.endsWith('.js'));
-    const hasTs = files.some(f => f.path.endsWith('.ts'));
-    const hasPy = files.some(f => f.path.endsWith('.py'));
-    const hasJava = files.some(f => f.path.endsWith('.java'));
-    const hasGo = files.some(f => f.path.endsWith('.go'));
-    const hasRust = files.some(f => f.path.endsWith('.rs'));
-
-    if (hasTs) framework.language = 'typescript';
-    else if (hasJs) framework.language = 'javascript';
-    else if (hasPy) framework.language = 'python';
-    else if (hasJava) framework.language = 'java';
-    else if (hasGo) framework.language = 'go';
-    else if (hasRust) framework.language = 'rust';
-
-    // Detect framework based on language
-    if (framework.language === 'javascript' || framework.language === 'typescript') {
-      const packageJson = files.find(f => f.path.endsWith('package.json'));
-      if (packageJson) {
-        try {
-          const pkg = JSON.parse(packageJson.content);
-          const deps = JSON.stringify({ ...pkg.dependencies, ...pkg.devDependencies });
-
-          if (deps.includes('@nestjs')) framework.name = 'nestjs';
-          else if (deps.includes('fastify')) framework.name = 'fastify';
-          else if (deps.includes('koa')) framework.name = 'koa';
-          else if (deps.includes('express')) framework.name = 'express';
-        } catch (error) {
-          this.logger.warn('Failed to parse package.json for backend framework detection', error);
-        }
-      }
-    } else if (framework.language === 'python') {
-      const hasRequirements = files.some(f => f.path.includes('requirements.txt') || f.path.includes('pyproject.toml'));
-      if (hasRequirements) {
-        const reqFile = files.find(f => f.path.includes('requirements.txt') || f.path.includes('pyproject.toml'));
-        if (reqFile) {
-          if (reqFile.content.includes('django')) framework.name = 'django';
-          else if (reqFile.content.includes('flask')) framework.name = 'flask';
-          else if (reqFile.content.includes('fastapi')) framework.name = 'fastapi';
-        }
-      }
-    } else if (framework.language === 'go') {
-      const goMod = files.find(f => f.path.includes('go.mod'));
-      if (goMod) {
-        if (goMod.content.includes('gin')) framework.name = 'gin';
-        else if (goMod.content.includes('echo')) framework.name = 'echo';
-        else if (goMod.content.includes('fiber')) framework.name = 'fiber';
-      }
-    } else if (framework.language === 'java') {
-      const hasMaven = files.some(f => f.path.includes('pom.xml'));
-      const hasGradle = files.some(f => f.path.includes('build.gradle'));
-      if (hasMaven || hasGradle) {
-        framework.name = 'spring'; // Assume Spring for Java projects
-      }
-    }
-
-    return framework;
+    return { directory, files, framework, packageJson: manifests[0]?.packageJson };
   }
 
-  private analyzeDatabase(files: ProjectFile[]): DatabaseType | null {
-    const dbType: DatabaseType = {
-      name: 'unknown',
-      orm: 'unknown'
-    };
+  private detectBackendLanguage(project: Project, directory: string, files: ProjectFile[]): BackendFramework['language'] {
+    const own = this.own(project, directory);
+    const declaring = own.find(manifest => findDeclared(BACKEND_FRAMEWORKS, [manifest]).length > 0);
+    const ecosystem = (declaring ?? own.find(manifest => manifest.ecosystem !== 'node'))?.ecosystem;
+    if (ecosystem && ecosystem !== 'node') return ecosystem;
 
-    let hasDbIndicators = false;
+    const has = (extension: RegExp) => files.some(file => extension.test(file.path));
+    if (has(/(?<!\.d)\.[cm]?tsx?$/)) return 'typescript';
+    if (has(/\.[cm]?jsx?$/) || ecosystem === 'node') return 'javascript';
+    if (has(/\.py$/)) return 'python';
+    if (has(/\.java$/)) return 'java';
+    if (has(/\.go$/)) return 'go';
+    if (has(/\.rs$/)) return 'rust';
+    return 'unknown';
+  }
 
-    for (const file of files) {
-      const content = file.content.toLowerCase();
+  private analyzeDatabase({ files, manifests }: Project): DatabaseType | null {
+    const schemas = files.filter(file => file.path.endsWith('.prisma') && isProjectSource(file.path));
+    const providers = new Set(schemas.flatMap(({ content }) => {
+      const datasource = content.replace(/\/\/.*$/gm, '').match(/\bdatasource\s+\w+\s*\{([^}]*)\}/)?.[1];
+      const provider = datasource?.match(/\bprovider\s*=\s*"(\w+)"/)?.[1];
+      return provider ? [PRISMA_PROVIDERS[provider] ?? 'unknown'] : [];
+    }));
+    const declared = findDeclared(DATABASES, manifests);
+    const main = providers.size > 0
+      ? DATABASES.map(([database]) => database).find(database => providers.has(database))
+      : declared.find(database => database !== 'redis');
+    const orms = schemas.length > 0 ? ['prisma' as const] : findDeclared(ORMS, manifests);
+    const orm = orms.find(candidate => candidate !== 'mongoose' || main === 'mongodb');
 
-      // Detect database type
-      if (content.includes('mongodb') || content.includes('mongoose')) {
-        dbType.name = 'mongodb';
-        dbType.orm = 'mongoose';
-        hasDbIndicators = true;
-      } else if (content.includes('postgresql') || content.includes('pg')) {
-        dbType.name = 'postgresql';
-        hasDbIndicators = true;
-      } else if (content.includes('mysql')) {
-        dbType.name = 'mysql';
-        hasDbIndicators = true;
-      } else if (content.includes('sqlite')) {
-        dbType.name = 'sqlite';
-        hasDbIndicators = true;
-      } else if (content.includes('redis')) {
-        dbType.name = 'redis';
-        hasDbIndicators = true;
-      }
-
-      // Detect ORM
-      if (content.includes('prisma')) {
-        dbType.orm = 'prisma';
-        hasDbIndicators = true;
-      } else if (content.includes('typeorm')) {
-        dbType.orm = 'typeorm';
-        hasDbIndicators = true;
-      } else if (content.includes('sequelize')) {
-        dbType.orm = 'sequelize';
-        hasDbIndicators = true;
-      } else if (content.includes('sqlalchemy')) {
-        dbType.orm = 'sqlalchemy';
-        hasDbIndicators = true;
-      }
-    }
-
-    return hasDbIndicators ? dbType : null;
+    if (!main && !orm && declared.length === 0) return null;
+    const fallback = !orm && declared.includes('redis') ? 'redis' : 'unknown';
+    return { name: main ?? fallback, orm: orm ?? 'unknown' };
   }
 
   private extractConfigFiles(files: ProjectFile[]): ProjectFile[] {

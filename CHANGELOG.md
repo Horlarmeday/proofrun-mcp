@@ -17,6 +17,7 @@ Notable changes are listed here. The format follows [Keep a Changelog](https://k
 ### Fixed
 
 - Containers, volumes and submitted files are removed when the server stops, and after a crash by the next server that is used
+- Framework and database detection reads declared dependencies instead of searching text. What is not declared is reported as unknown, and the API routes of a Next.js app are reported as a `nextjs` backend
 - PRD reading: wrapped text is joined, and out-of-scope, background and design sections are no longer read as requirements
 
 ### Changed
